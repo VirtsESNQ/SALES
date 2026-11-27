@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Brainrot Academy</title>
+  <meta name="description" content="The flashcard game for people who hate studying but still want to learn. Tiny sessions, spaced repetition, collectible cards and boss battles. Works offline. No AI.">
+  <meta name="theme-color" content="#0B0716">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Brainrot">
+  <meta property="og:title" content="Brainrot Academy">
+  <meta property="og:description" content="Make learning feel like playing a game.">
+  <meta property="og:image" content="/icons/og.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="bg-void">
+  <div id="app"><main id="view" tabindex="-1"></main></div>
+  <nav id="nav" aria-label="Main"></nav>
+  <div id="overlay" hidden></div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="fx" aria-hidden="true"></div>
+  <noscript><p style="padding:24px;color:#fff">Brainrot Academy needs JavaScript to run.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
