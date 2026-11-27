@@ -1,8 +1,8 @@
 // Offline-first service worker: precache the app shell, cache fonts at runtime.
-const VERSION = 'ba-v2';
+const VERSION = 'ba-v4';
 const SHELL = [
   './', './index.html', './styles.css', './manifest.webmanifest',
-  './js/app.js', './js/core.js', './js/data.js', './js/art.js', './js/fx.js', './js/ui.js', './js/session.js', './js/views.js', './js/home.js', './js/courses.js', './js/cloud.js', './js/config.js',
+  './js/app.js', './js/core.js', './js/data.js', './js/art.js', './js/fx.js', './js/ui.js', './js/session.js', './js/views.js', './js/home.js', './js/courses.js', './js/cloud.js',
   './icons/favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 self.addEventListener('install', e => {
@@ -24,11 +24,8 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
-  if (url.origin !== location.origin) {
-    // Pinned Supabase SDK: cache so the app shell still boots offline.
-    if (url.host === 'cdn.jsdelivr.net') e.respondWith(caches.open(VERSION).then(async c => (await c.match(req)) || fetch(req).then(r => { c.put(req, r.clone()); return r; })));
-    return;
-  }
+  if (url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/api/')) return; // never cache account calls
   // Same-origin: network-first so new deploys show up immediately; cache fallback keeps it working offline.
   const key = req.mode === 'navigate' ? './index.html' : req;
   e.respondWith(fetch(req).then(r => {

@@ -37,13 +37,13 @@ function feedbackLine(correct) {
   return pickFresh(lvl + correct, correct ? set.correct : set.wrong);
 }
 
-function cardFace(card, { side = 'front', reverse = false } = {}) {
+function cardFace(card, { side = 'front', reverse = false, say = false } = {}) {
   const lang = card.lang ? ` lang="${card.lang.slice(0, 2)}"` : '';
   if (side === 'front') {
     if (reverse) {
       const c = COURSES[card.course];
       return `${card.emoji ? `<div class="cf-emoji">${card.emoji}</div>` : ''}<div class="cf-text">${esc(card.back)}</div>
-        <div class="cf-sub">${c ? `Which ${c.name} word is it?` : 'Which one matches?'}</div>`;
+        <div class="cf-sub">${say ? `🗣️ Say it out loud in ${c ? c.name : 'the language'}, then reveal` : c ? `Which ${c.name} word is it?` : 'Which one matches?'}</div>`;
     }
     const peek = card.reading || card.hint;
     return `${card.image ? `<img class="cf-img" src="${card.image}" alt="">` : ''}
@@ -109,17 +109,54 @@ function updateTop() {
   $('#overlay .sess-xp b').textContent = T.xp;
 }
 
+// ── Answer checking for typed answers (forgiving: case, accents, articles, small typos) ──
+const typable = s => s.length <= 40 && !s.includes('…');
+const fold = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/ё/g, 'е').replace(/[’'"!?.,:¿¡…()\[\]~]/g, ' ').replace(/\s+/g, ' ').trim();
+const ART = /^(to|the|a|an|der|die|das|ein|eine|einen|sich|zu) /;
+const strip = s => s.replace(ART, '').replace(ART, '');
+function lev(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } }
+  return d[b.length];
+}
+function answerVariants(card) {
+  const raw = [card.back];
+  if (card.trans) for (const t of Object.values(card.trans)) raw.push(typeof t === 'object' ? t.b : t);
+  const out = new Set();
+  for (const r of raw) {
+    if (!r) continue;
+    const noParen = r.replace(/\([^)]*\)/g, ' ');
+    out.add(strip(fold(noParen)));
+    for (const part of noParen.split(/[;\/,]| or | oder /)) { const v = strip(fold(part)); if (v) out.add(v); }
+  }
+  return [...out].filter(Boolean);
+}
+export function checkTyped(input, card) {
+  const x = strip(fold(input)); if (!x) return false;
+  let best = false;
+  for (const v of answerVariants(card)) {
+    if (x === v) return 'exact';
+    const tol = v.length >= 9 ? 2 : v.length >= 4 ? 1 : 0;
+    if (tol && lev(x, v) <= tol) best = 'typo';
+  }
+  return best;
+}
+
 function pickInteraction(card) {
   const m = T.mode;
-  if (m === 'recall') return 'recall';
+  if (m === 'recall') return { type: 'recall', reverse: !!card.lang && Math.random() < 0.5 };
   if (m === 'swipe') return 'swipe';
-  const p = getProg(card.id), step = p ? p.step : 0;
-  // Vocab: recognise it first (word → meaning), then produce it (meaning → word), then pure recall like Anki.
-  const reverse = !!card.lang && (m === 'mix' ? step === 1 || (step === 0 && p && p.reviews >= 2) : Math.random() < 0.5);
-  const opts = mcOptions(card, reverse);
-  if (m === 'mc' || m === 'speed') return opts ? { type: 'mc', opts, reverse } : 'recall';
-  if (step < 2) return opts ? { type: 'mc', opts, reverse } : 'recall';
-  return 'recall';
+  const p = getProg(card.id), fresh = !p || p.reviews === 0;
+  if (m === 'mc' || m === 'speed') {
+    const reverse = !!card.lang && Math.random() < 0.5, opts = mcOptions(card, reverse);
+    return opts ? { type: 'mc', opts, reverse } : { type: 'recall' };
+  }
+  // Default (Mix): choices ONLY on the very first encounter. After that you have to know it yourself.
+  if (fresh) { const opts = mcOptions(card); if (opts) return { type: 'mc', opts, reverse: false }; }
+  const n = p ? p.reviews : 0;
+  if (card.lang) return n % 2 === 1 && typable(card.back) ? { type: 'type' } : { type: 'recall', reverse: true };
+  if (card.course) return typable(card.back) ? { type: 'type' } : { type: 'recall' };
+  return { type: 'recall' }; // own decks: classic Anki
 }
 
 function bindSpeak(root) {
@@ -186,17 +223,33 @@ function renderQ() {
       <div class="row gap"><button class="btn grade again grow" data-g="again">${icon('close')} Forgot</button><button class="btn grade good grow" data-g="good">${icon('check')} Knew it</button></div>`;
     answers.querySelectorAll('[data-g]').forEach(b => b.onclick = () => selfGrade(b.dataset.g, b));
     bindSwipe(stage.querySelector('.swipe'));
+  } else if (it.type === 'type') {
+    T.right = card.back;
+    stage.innerHTML = `<div class="qcard enter">${tag}${cardFace(card)}</div>`;
+    answers.innerHTML = `<form class="typeform" autocomplete="off">
+        <input class="type-in" name="a" placeholder="${card.knowledge ? 'Type the answer' : 'Type the meaning'}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Your answer">
+        <button class="btn primary" type="submit">Check</button></form>
+      <button class="btn ghost wide idk" data-idk>I don’t know</button>${speedBar()}`;
+    const form = answers.querySelector('form'), inp = form.a;
+    setTimeout(() => inp.focus({ preventScroll: true }), 60);
+    if (card.lang) setTimeout(() => speak(card.front, card.lang), 200);
+    form.onsubmit = e => { e.preventDefault(); if (!inp.value.trim()) { shake(inp); return; } submitTyped(inp.value, inp); };
+    answers.querySelector('[data-idk]').onclick = () => submitTyped('', inp);
+    T.reveal = () => submitTyped(inp.value, inp);
   } else {
-    stage.innerHTML = `<div class="flip enter" tabindex="0"><div class="flip-in"><div class="face front">${tag}${cardFace(card)}</div><div class="face back">${cardFace(card, { side: 'back' })}</div></div></div>`;
-    answers.innerHTML = `<button class="btn primary wide big reveal-btn" data-reveal>Tap to reveal <kbd>space</kbd></button>${speedBar()}`;
+    const rev = !!it.reverse;
+    stage.innerHTML = `<div class="flip enter" tabindex="0"><div class="flip-in"><div class="face front">${tag}${cardFace(card, { reverse: rev, say: rev })}</div><div class="face back">${cardFace(card, { side: 'back' })}</div></div></div>`;
+    answers.innerHTML = `<p class="recall-hint">${rev ? 'No options. Pull it out of your own head 🧠' : 'Think of the answer first. Then reveal.'}</p><button class="btn primary wide big reveal-btn" data-reveal>Reveal <kbd>space</kbd></button>${speedBar()}`;
     const reveal = () => {
       const f = stage.querySelector('.flip'); if (f.classList.contains('flipped')) return;
       f.classList.add('flipped'); sfx('flip'); haptic(8);
       clearTimeout(T.timer);
-      answers.innerHTML = `<div class="grades">
-        <button class="btn grade again" data-g="again"><span class="ge">😵</span>I forgot<kbd>1</kbd></button>
-        <button class="btn grade almost" data-g="almost"><span class="ge">🤏</span>Almost<kbd>2</kbd></button>
-        <button class="btn grade good" data-g="good"><span class="ge">😎</span>I knew it<kbd>3</kbd></button></div>`;
+      if (card.lang) setTimeout(() => speak(card.front, card.lang), 250);
+      answers.innerHTML = `<p class="recall-hint">Be honest. Only you know. That’s how it sticks.</p><div class="grades four">
+        <button class="btn grade again" data-g="again"><span class="ge">😵</span>Again<kbd>1</kbd></button>
+        <button class="btn grade almost" data-g="almost"><span class="ge">😬</span>Hard<kbd>2</kbd></button>
+        <button class="btn grade good" data-g="good"><span class="ge">😎</span>Good<kbd>3</kbd></button>
+        <button class="btn grade easy" data-g="easy"><span class="ge">🚀</span>Easy<kbd>4</kbd></button></div>`;
       answers.querySelectorAll('[data-g]').forEach(b => b.onclick = () => selfGrade(b.dataset.g, b));
     };
     answers.querySelector('[data-reveal]').onclick = reveal;
@@ -221,6 +274,31 @@ function startTimer(it) {
       chooseMC(null, false, true, right);
     } else { T.reveal?.(); }
   }, secs * 1000);
+}
+
+function submitTyped(value, inp) {
+  if (T.locked) return;
+  const verdict = value.trim() ? checkTyped(value, T.card) : false;
+  clearTimeout(T.timer);
+  const answers = $('#overlay .answers');
+  inp.disabled = true;
+  if (verdict) {
+    T.locked = true;
+    inp.classList.add('ok');
+    answers.querySelector('[data-idk]')?.remove(); answers.querySelector('.typeform button')?.remove();
+    if (verdict === 'typo') answers.insertAdjacentHTML('beforeend', `<div class="typo-note">Almost perfect. Exact spelling: <b>${esc(T.card.back)}</b></div>`);
+    resolve('good', true, inp, {});
+    return;
+  }
+  inp.classList.add('bad');
+  answers.querySelector('[data-idk]')?.remove(); answers.querySelector('.typeform button')?.remove();
+  answers.insertAdjacentHTML('beforeend', `<div class="explain no"><div class="ex-ans"><span class="muted">${value.trim() ? 'You typed' : 'Answer'}</span>${value.trim() ? `<s>${esc(value)}</s><span class="muted">Answer</span>` : ''}<b>${esc(T.card.back)}</b>${T.card.reading ? `<span class="muted">${esc(T.card.front)} · ${esc(T.card.reading)}</span>` : ''}</div></div>
+    <div class="row gap judge">${value.trim() ? '<button class="btn grow" data-j="good">I was right (synonym)</button>' : ''}<button class="btn primary grow" data-j="again">Got it, next</button></div>`);
+  if (T.card.lang) setTimeout(() => speak(T.card.front, T.card.lang), 300);
+  answers.querySelectorAll('[data-j]').forEach(b => b.onclick = () => {
+    answers.querySelector('.judge').remove(); answers.querySelector('.explain')?.remove();
+    T.locked = true; resolve(b.dataset.j, b.dataset.j === 'good', inp, {});
+  });
 }
 
 function chooseMC(btn, correct, timedOut = false, rightBtn) {
@@ -302,7 +380,7 @@ function resolve(g, correct, el, { timedOut, fast }) {
       ${back ? `<div class="ex-back">${icon('shuffle')} ${back} No XP lost.</div>` : ''}
     </div>
     <button class="btn primary wide big next-btn" data-next>Next <kbd>↵</kbd></button>`;
-  const isMC = !!document.querySelector('#overlay .mc');
+  const isMC = !!document.querySelector('#overlay .mc, #overlay .typeform');
   if (isMC) {
     answers.querySelector('.timer')?.remove();
     answers.insertAdjacentHTML('beforeend', panel);
@@ -348,11 +426,12 @@ function bindSwipe(el) {
 document.addEventListener('keydown', e => {
   if (!T || $('#overlay').hidden || document.querySelector('.sheet-wrap') || e.target.matches('input,textarea,select')) return;
   if (T.boss) return bossKeys(e);
+  if (T.chat) { const r = document.querySelector('#overlay [data-reveal]'); if (e.key === ' ' && r) { e.preventDefault(); r.click(); } const g = document.querySelectorAll('#overlay [data-g]'); if (/^[1-4]$/.test(e.key) && g.length) g[+e.key - 1]?.click(); if (e.key === 'Enter' && document.querySelector('#overlay [data-home]')) document.querySelector('#overlay [data-home]').click(); return; }
   if (e.key === 'Enter' && document.querySelector('#overlay [data-gotit]')) { e.preventDefault(); document.querySelector('#overlay [data-gotit]').click(); return; }
   const opts = [...document.querySelectorAll('#overlay .opt')];
   if (/^[1-4]$/.test(e.key) && opts.length && !T.locked) { opts[+e.key - 1]?.click(); return; }
   const g = document.querySelectorAll('#overlay [data-g]');
-  if (/^[1-3]$/.test(e.key) && g.length && !T.locked) { g[+e.key - 1]?.click(); return; }
+  if (/^[1-4]$/.test(e.key) && g.length && !T.locked) { g[+e.key - 1]?.click(); return; }
   if (e.key === ' ' && document.querySelector('#overlay [data-reveal]')) { e.preventDefault(); T.reveal?.(); return; }
   if (e.key === 'ArrowRight' && T.mode === 'swipe' && !T.locked) return selfGrade('good');
   if (e.key === 'ArrowLeft' && T.mode === 'swipe' && !T.locked) return selfGrade('again');
@@ -475,9 +554,17 @@ function bossQ() {
   if (T.hp <= 0 || T.i >= T.queue.length) return bossEnd(false);
   hud();
   const card = T.card = T.queue[T.i];
-  const opts = mcOptions(card);
+  const bp = getProg(card.id), fresh = !bp || !bp.reviews;
+  const opts = fresh ? mcOptions(card) : null; // known cards: no options, recall it yourself
   const stage = $('#overlay .stage'), answers = $('#overlay .answers');
   stage.innerHTML = `<div class="qcard enter small">${cardFace(card)}</div>`;
+  if (card.lang) setTimeout(() => speak(card.front, card.lang), 200);
+  if (!opts && typable(card.back)) {
+    answers.innerHTML = `<form class="typeform" autocomplete="off"><input class="type-in" name="a" placeholder="Type it to attack ⚔️" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Your answer"><button class="btn primary" type="submit">Hit</button></form>`;
+    const f = answers.querySelector('form'); setTimeout(() => f.a.focus({ preventScroll: true }), 60);
+    f.onsubmit = e => { e.preventDefault(); if (T.locked) return; T.locked = true; const ok = !!checkTyped(f.a.value, card); f.a.disabled = true; f.a.classList.add(ok ? 'ok' : 'bad'); f.querySelector('button').remove(); bossResolve(ok, f.a); };
+    return;
+  }
   T.right = card.back;
   stage.querySelector('[data-hint]')?.addEventListener('click', e => { e.currentTarget.outerHTML = `<div class="hint-btn open">${esc(card.reading || card.hint)}</div>`; });
   if (opts) {
@@ -589,3 +676,99 @@ function bossEnd(won, fled = false) {
 }
 
 export const sessionActive = () => !!T;
+
+// ─────────────────────────────────────────────────────────────────
+// CHAT (conversation practice, production only: no options)
+// ─────────────────────────────────────────────────────────────────
+export function startChat({ cid, unit, cards, partner, onDone }) {
+  T = { chat: true, cid, unit, cards, partner, onDone, i: 0, xp: 0, answered: 0, correct: 0, studyMs: 0, lastActive: Date.now(), locked: false };
+  document.body.classList.add('in-session');
+  const root = $('#overlay');
+  root.innerHTML = `<div class="sess chat">
+    <header class="sess-top">
+      <button class="icon-btn" data-quit aria-label="Leave chat">${icon('close')}</button>
+      <div class="chat-title"><span class="chat-ava">${partner.avatar}</span><div><b>${esc(partner.name)}</b><small>online · ${esc(unit.title)}</small></div></div>
+      <div class="sess-xp">${icon('bolt')}<b>0</b></div>
+    </header>
+    <div class="chat-log" aria-live="polite"></div>
+    <div class="answers"></div>
+  </div>`;
+  root.hidden = false;
+  bindSpeak(root);
+  root.querySelector('[data-quit]').onclick = () => chatEnd(true);
+  chatTurn();
+}
+
+function msgHTML(card, who) {
+  const lang = card.lang ? ` lang="${card.lang.slice(0, 2)}"` : '';
+  return `<div class="msg ${who}">${who === 'them' ? `<span class="ava">${T.partner.avatar}</span>` : ''}<div class="mb">
+    <div class="mt"${lang}>${esc(card.front)} ${speakBtn(card)}</div>${card.reading ? `<small class="mr">${esc(card.reading)}</small>` : ''}
+    ${who === 'them' ? `<button class="tr" data-tr="${esc(card.back)}">Translate</button>` : `<small class="mm">${esc(card.back)}</small>`}</div></div>`;
+}
+
+function chatTurn() {
+  const log = $('#overlay .chat-log'), answers = $('#overlay .answers');
+  const turns = T.unit.dialog;
+  if (T.i >= turns.length) return chatEnd(false);
+  const them = T.cards[turns[T.i][0]], me = T.cards[turns[T.i][1]];
+  log.insertAdjacentHTML('beforeend', `<div class="typing"><i></i><i></i><i></i></div>`);
+  log.scrollTop = log.scrollHeight;
+  setTimeout(() => {
+    log.querySelector('.typing')?.remove();
+    log.insertAdjacentHTML('beforeend', msgHTML(them, 'them'));
+    log.querySelectorAll('[data-tr]').forEach(b => b.onclick = () => { b.outerHTML = `<small class="mm">${esc(b.dataset.tr)}</small>`; });
+    log.scrollTop = log.scrollHeight;
+    speak(them.front, them.lang);
+    sfx('tap');
+    answers.innerHTML = `<div class="your-turn"><span class="muted">Your reply means</span><b>“${esc(me.back)}”</b><p>🗣️ Say it out loud in ${COURSES[T.cid]?.name || 'the language'}. No options, just your brain.</p></div>
+      <button class="btn primary wide big" data-reveal>Reveal my line <kbd>space</kbd></button>`;
+    answers.querySelector('[data-reveal]').onclick = () => {
+      log.insertAdjacentHTML('beforeend', msgHTML(me, 'me'));
+      log.scrollTop = log.scrollHeight;
+      speak(me.front, me.lang);
+      answers.innerHTML = `<p class="recall-hint">Did you have it?</p><div class="grades four">
+        <button class="btn grade again" data-g="again"><span class="ge">😵</span>No<kbd>1</kbd></button>
+        <button class="btn grade almost" data-g="almost"><span class="ge">😬</span>Kinda<kbd>2</kbd></button>
+        <button class="btn grade good" data-g="good"><span class="ge">😎</span>Yes<kbd>3</kbd></button>
+        <button class="btn grade easy" data-g="easy"><span class="ge">🚀</span>Easy<kbd>4</kbd></button></div>`;
+      answers.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+        const g = b.dataset.g, ok = g !== 'again', now = Date.now();
+        T.studyMs += Math.min(now - T.lastActive, 60000); T.lastActive = now;
+        const info = grade(me.id, g, now);
+        S.stats.totalReviews++; if (ok) S.stats.correct++;
+        touchStudyDay(now);
+        let xp = answerXP(me.id, ok, info, now); if (g === 'almost') xp = Math.ceil(xp / 2);
+        xp += ok ? 5 : 0; // speaking bonus
+        addXP(xp); T.xp += xp; T.answered++; if (ok) T.correct++;
+        questEvent('answer'); if (ok) questEvent('correct');
+        checkAll(); save();
+        $('#overlay .sess-xp b').textContent = T.xp;
+        if (ok) { sfx('correct'); burstAt(b, 14); if (xp) floatAt(b, `+${xp} XP`, 'xp'); } else sfx('wrong');
+        log.lastElementChild.classList.add(ok ? 'sent' : 'retry');
+        answers.innerHTML = '';
+        T.i++; setTimeout(chatTurn, 650);
+      });
+    };
+  }, motionOK() ? 700 : 50);
+}
+
+function chatEnd(early) {
+  if (early && T.answered === 0) return closeOverlay();
+  S.stats.studyMs += T.studyMs; S.stats.sessions++;
+  questEvent('session');
+  const done = !early && T.onDone ? T.onDone(true) : false;
+  const bonus = sessionBonus(T.answered); addXP(bonus); T.xp += bonus;
+  checkAll(); save();
+  const lines = T.unit.dialog.flatMap(([a, b]) => [T.cards[a], T.cards[b]]);
+  $('#overlay').innerHTML = `<div class="sess done chat-done">
+    <div class="done-hero"><div class="mascot-l">${mascot('celebrating', 'bounce-in')}</div>
+      <h1 class="done-title">${early ? 'Chat paused' : 'Conversation done!'}</h1>
+      <p class="done-line">${early ? 'Come back and finish it anytime.' : `You just had a real ${esc(COURSES[T.cid]?.name || '')} conversation. Read it out loud once more, top to bottom.`}</p></div>
+    ${early ? '' : `<div class="transcript">${lines.map((c, k) => `<div class="tl ${k % 2 ? 'me' : 'them'}"><span lang="${(c.lang || '').slice(0, 2)}">${esc(c.front)}</span><small>${esc(c.back)}</small></div>`).join('')}</div>`}
+    <div class="done-stats"><div class="ds"><b>${T.correct}/${T.answered}</b><span>lines nailed</span></div><div class="ds xp"><b>+${T.xp}</b><span>XP</span></div></div>
+    <div class="done-actions"><button class="btn primary wide big" data-home>Continue <kbd>↵</kbd></button></div></div>`;
+  if (!early) { sfx('win'); setTimeout(() => { const h = $('#overlay .mascot-l'); if (h) burstAt(h, 30, 1.4); }, 200); }
+  const rewards = takeRewards();
+  setTimeout(() => showRewards(rewards), 650);
+  $('#overlay [data-home]').onclick = () => closeOverlay();
+}

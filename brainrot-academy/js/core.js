@@ -145,8 +145,9 @@ function intervalForStep(p) {
   return Math.max(1, Math.round(p.interval * (2.5 - p.difficulty)));
 }
 
-/** grade: 'good' | 'almost' | 'again'. Returns info used for XP and quests. */
+/** grade: 'easy' | 'good' | 'almost' (hard) | 'again'. Returns info used for XP and quests. */
 export function grade(cardId, g, now = Date.now()) {
+  const easy = g === 'easy'; if (easy) g = 'good';
   const p = prog(cardId);
   const prevLast = p.lastReviewed;
   const info = { isNew: p.reviews === 0, wasDue: isDue(p, now), wasTricky: p.lapses > 0, wasMastered: isMastered(p), recovered: false, masteredNow: false, hard: p.difficulty >= 0.5 || p.lapses >= 2, lastReviewed: p.lastReviewed };
@@ -171,6 +172,7 @@ export function grade(cardId, g, now = Date.now()) {
     p.difficulty = Math.max(0, p.difficulty - 0.05);
     p.nextReview = startOfDay(now) + p.interval * DAY;
     if (p.recovering) { p.recovering = false; info.recovered = true; S.stats.recovered++; }
+    if (easy) { p.interval = Math.round(p.interval * 1.5); p.nextReview = startOfDay(now) + p.interval * DAY; p.difficulty = Math.max(0, p.difficulty - 0.05); }
     if (!info.wasMastered && isMastered(p)) info.masteredNow = true;
   }
   return info;

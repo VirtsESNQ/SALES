@@ -518,7 +518,7 @@ export function renderProfile(el) {
     </div>
     <button class="btn small ghost danger-txt wide mt-s" data-reset>Reset everything</button>
   </section>
-  <p class="muted small center about">Brainrot Academy · 100% deterministic, 0% AI.<br>Made for people who hate studying but still want to learn.</p>`;
+  <p class="muted small center about">Brainrot Academy · 100% deterministic, 0% AI.<br>Made for people who hate studying but still want to learn.<br><br>Word lists: Russian from <a href="https://en.openrussian.org" target="_blank" rel="noopener">OpenRussian.org</a> (CC BY-SA 4.0), Chinese from <a href="https://github.com/drkameleon/complete-hsk-vocabulary" target="_blank" rel="noopener">Complete HSK Vocabulary</a> (MIT).</p>`;
 
   const nm = el.querySelector('.name-input');
   nm.onchange = () => { S.user.name = nm.value.trim(); save(); toast('Name saved'); };

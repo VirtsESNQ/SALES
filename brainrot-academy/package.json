@@ -1,0 +1,9 @@
+{
+  "name": "brainrot-academy",
+  "private": true,
+  "type": "module",
+  "description": "Brainrot Academy: static PWA + Netlify Function for accounts",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}

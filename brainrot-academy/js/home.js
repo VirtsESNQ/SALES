@@ -4,11 +4,12 @@ import {
   goalDoneToday, GOALS, daysAway, dayKey, getDeck, deckCards, seedStarter, currentTitle, getProg, isMastered,
 } from './core.js';
 import { QUEST_XP, SCENES, BRAINROT_LEVELS } from './data.js';
-import { COURSES, pathNodes, nodeStatus, enroll, enrolledCourses, lessonCards, unitDeck, markDone, courseStats, applyBaseLanguage, UNIT_COLORS } from './courses.js';
+import { COURSES, pathNodes, nodeStatus, enroll, enrolledCourses, lessonCards, unitDeck, markDone, courseStats, applyBaseLanguage, UNIT_COLORS, loadPack, skipToUnit, CHAT_PARTNER, LEVEL_EMOJI, PACK_SOURCES } from './courses.js';
+import { buildQueue } from './core.js';
 import { brainSVG, bossSVG, icon } from './art.js';
 import { esc, openSheet, toast, sfx, haptic, download, shuffle, speak, burstAt } from './fx.js';
 import { mascot, xpBar } from './ui.js';
-import { startSession, startBoss } from './session.js';
+import { startSession, startBoss, startChat } from './session.js';
 import { cloudConfigured, cloudUser, cloudStatus, signIn, signUp, signOut, push } from './cloud.js';
 
 const refresh = () => window.dispatchEvent(new Event('ba:refresh'));
@@ -46,6 +47,7 @@ export function renderHome(el) {
   const courses = enrolledCourses();
   if (!S.activeCourse || !courses.includes(S.activeCourse)) S.activeCourse = courses[0] || null;
   const cid = S.activeCourse;
+  if (cid && PACK_SOURCES[cid] && !COURSES[cid].packLoaded) loadPack(cid);
 
   el.innerHTML = `
   <header class="topbar">
@@ -94,6 +96,9 @@ export function renderHome(el) {
   el.querySelectorAll('[data-enroll]').forEach(b => b.onclick = () => { enroll(b.dataset.enroll); sfx('correct'); refresh(); });
   el.querySelectorAll('[data-node]').forEach(b => b.onclick = () => nodeSheet(cid, b.dataset.node));
   el.querySelectorAll('[data-guide]').forEach(b => b.onclick = () => guideSheet(cid, +b.dataset.guide));
+  el.querySelector('[data-showall]')?.addEventListener('click', () => { showCleared = true; refresh(); });
+  el.querySelector('[data-review]')?.addEventListener('click', () => reviewCourse(cid));
+  el.querySelectorAll('[data-skipto]').forEach(b => b.onclick = () => skipSheet(cid, +b.dataset.skipto, b.dataset.lvl));
   // Scroll the current node into view (only on first paint of the session).
   const cur = el.querySelector('.node.current');
   if (cur && !renderHome.scrolled) { renderHome.scrolled = true; setTimeout(() => cur.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350); }
@@ -105,29 +110,45 @@ function coursePickerHTML() {
     ${courseBadge(c.id, 64)}<div class="grow left"><b>${c.name}</b> <span class="muted" lang="${c.id}">${c.native}</span><div class="muted small">${c.tagline} · ${c.units.length} units · ${c.units.length * 8} ${c.knowledge ? 'facts' : 'words'}</div></div>${icon('play')}</button>`).join('')}</div>`;
 }
 
-const OFFS = [[0, 54, 78, 30], [0, -54, -78, -30]];
-const NODE_ICON = { l1: '⭐', l2: '⭐', p: '🔁', b: '👹' };
+const PAT = [0, 52, 78, 52, 0];
+const NODE_ICON = { l1: '⭐', l2: '⭐', c: '💬', p: '🔁', b: '👹' };
+const NODE_LABEL = { l1: 'Lesson 1', l2: 'Lesson 2', c: 'Chat', p: 'Practice', b: 'Boss' };
+let showCleared = false;
 function pathHTML(cid) {
   const c = COURSES[cid], ns = nodeStatus(cid), st = courseStats(cid);
-  let html = `<div class="path-head"><div><div class="eyebrow">${c.name} course</div><b>${st.learned}/${st.total} ${c.knowledge ? 'facts' : 'words'} · ${st.mastered} mastered</b></div><div class="bar thin"><i style="width:${st.nodesDone / st.nodesTotal * 100}%"></i></div></div><div class="path">`;
-  c.units.forEach((u, ui) => {
+  const cur = ns.find(n => n.status === 'current');
+  const curUi = cur ? cur.ui : c.units.length - 1;
+  const from = showCleared ? 0 : Math.max(0, curUi - 1), to = Math.min(c.units.length - 1, curUi + 4);
+  const dueN = dueCount(S.cards.filter(x => x.course === cid)).due;
+  let html = `<div class="path-head"><div><div class="eyebrow">${c.name} course${c.packLoaded ? ' · goal B2/C1' : ''}</div><b>${st.learned}/${st.total} ${c.knowledge ? 'facts' : 'words'} · ${st.mastered} mastered</b></div><div class="bar thin"><i style="width:${st.nodesDone / st.nodesTotal * 100}%"></i></div></div>
+  ${dueN ? `<button class="review-banner" data-review><span class="rb-ico">🔁</span><div class="grow left"><b>${dueN} ${c.knowledge ? 'facts' : 'words'} to review today</b><small>Old stuff first. That’s what makes it stick.</small></div>${icon('play')}</button>` : ''}
+  <div class="path">`;
+  if (from > 0) html += `<button class="path-more" data-showall>✓ ${from} unit${from > 1 ? 's' : ''} cleared · show</button>`;
+  for (let ui = from; ui <= to; ui++) {
+    const u = c.units[ui], prev = c.units[ui - 1];
+    if (u.pack && (!prev || !prev.pack || prev.level !== u.level)) html += `<div class="level-banner">${LEVEL_EMOJI[u.level] || '📦'} Level ${u.level} starts here</div>`;
     const sc = sceneFor(cid, ui), nodes = ns.filter(n => n.ui === ui);
     const allDone = nodes.every(n => n.status === 'done'), locked = nodes.every(n => n.status === 'locked');
     html += `<section class="unit ${locked ? 'locked' : ''}" style="${sceneBg(sc)}--uc:${UNIT_COLORS[ui % UNIT_COLORS.length]}">
       <div class="unit-head"><div><span class="eyebrow">Unit ${ui + 1}${allDone ? ' · cleared ✓' : ''}</span><h3>${u.title} ${u.emoji}</h3></div>
         <button class="icon-btn guide" data-guide="${ui}" aria-label="Word list for unit ${ui + 1}">📖</button></div>
       <div class="nodes">${nodes.map((n, k) => {
-        const x = OFFS[ui % 2][k];
-        const label = { l1: 'Lesson 1', l2: 'Lesson 2', p: 'Practice', b: 'Boss' }[n.type];
+        const x = PAT[k % PAT.length] * (ui % 2 ? -1 : 1);
         return `<div class="node-row" style="--x:${x}px">
           ${n.status === 'current' ? `<div class="start-tip">START</div><div class="node-brain" style="--side:${x > 0 ? -1 : 1}">${mascot('excited', 'idle')}</div>` : ''}
-          <button class="node ${n.status} t-${n.type}" data-node="${n.id}" aria-label="${label}, ${n.status}">
-            <span>${n.status === 'locked' ? icon('lock') : n.type === 'b' && n.status !== 'done' ? `<span class="nb">${bossSVG('languages')}</span>` : n.status === 'done' ? (n.type === 'b' ? '🏆' : '✓') : NODE_ICON[n.type]}</span>
+          <button class="node ${n.status} t-${n.type}" data-node="${n.id}" aria-label="${NODE_LABEL[n.type]}, ${n.status}">
+            <span>${n.status === 'locked' ? icon('lock') : n.type === 'b' && n.status !== 'done' ? `<span class="nb">${bossSVG(c.knowledge ? 'other' : 'languages')}</span>` : n.status === 'done' ? (n.type === 'b' ? '🏆' : '✓') : NODE_ICON[n.type]}</span>
           </button></div>`;
       }).join('')}</div>
     </section>`;
-  });
-  return html + `<div class="path-end">More units coming. Until then: reviews keep everything fresh 🧠</div></div>`;
+  }
+  // Summary of what's ahead, grouped by level, with placement skip.
+  const ahead = {};
+  for (let ui = to + 1; ui < c.units.length; ui++) { const u = c.units[ui], k = u.level || 'Core'; (ahead[k] ||= { first: ui, n: 0, w: 0 }); ahead[k].n++; ahead[k].w += u.words.length; }
+  for (const [lvl, a] of Object.entries(ahead)) html += `<div class="level-gate"><div class="grow"><b>${LEVEL_EMOJI[lvl] || '🗺️'} ${lvl === 'Core' ? 'More core units' : `Level ${lvl}`}</b><small>${a.n} units · ${a.w} ${c.knowledge ? 'facts' : 'words'}</small></div>${a.first > curUi ? `<button class="btn small" data-skipto="${a.first}" data-lvl="${lvl}">Skip here</button>` : ''}</div>`;
+  if (PACK_SOURCES[cid] && !c.packLoaded) html += `<div class="path-end">Loading levels A1 to C1…</div>`;
+  else html += `<div class="path-end">${c.knowledge ? 'More knowledge units coming.' : 'That’s C1 territory. Absolute legend.'} Reviews keep everything fresh 🧠</div>`;
+  return html + '</div>';
 }
 
 function courseSwitcher() {
@@ -154,11 +175,11 @@ function guideSheet(cid, ui) {
 function nodeSheet(cid, nodeId) {
   const n = nodeStatus(cid).find(x => x.id === nodeId); if (!n) return;
   const u = n.unit, base = S.user.settings.base || 'en';
-  const title = { l1: 'Lesson 1', l2: 'Lesson 2', p: 'Practice', b: 'Unit boss' }[n.type];
+  const title = { l1: 'Lesson 1', l2: 'Lesson 2', c: `Chat with ${(CHAT_PARTNER[cid] || {}).name || 'a friend'}`, p: 'Practice', b: 'Unit boss' }[n.type];
   const words = n.type === 'l1' ? u.words.slice(0, 4) : n.type === 'l2' ? u.words.slice(4, 8) : u.words;
   const kn = COURSES[cid].knowledge, W = kn ? 'facts' : 'words';
-  const desc = { l1: `4 new ${W}. ${kn ? 'Read' : 'Look, listen'}, then a few quick taps.`, l2: `4 more ${W}, then a mixed round with the first 4.`, p: `Quick review of this unit. Locks the ${W} in.`, b: `Beat the boss with this unit’s ${W}. 7 hits wins.` }[n.type];
-  const time = { l1: '≈ 90 sec', l2: '≈ 90 sec', p: '≈ 1 min', b: '≈ 2 min' }[n.type];
+  const desc = { l1: `4 new ${W}. ${kn ? 'Read' : 'Look, listen'}, then a few quick taps.`, l2: `4 more ${W}, then a mixed round with the first 4.`, p: `Quick review of this unit. No options, recall it yourself.`, c: 'A real mini conversation. You read their message, then say your reply out loud. No options.', b: `Beat the boss with this unit’s ${W}. 7 hits wins.` }[n.type];
+  const time = { l1: '≈ 90 sec', l2: '≈ 90 sec', c: '≈ 1 min', p: '≈ 1 min', b: '≈ 2 min' }[n.type];
   const { el, close } = openSheet(`<div class="node-sheet" style="--uc:${UNIT_COLORS[n.ui % UNIT_COLORS.length]}">
     <div class="eyebrow">Unit ${n.ui + 1} · ${u.title}</div>
     <h2 class="sheet-title">${title} ${n.status === 'done' ? '✓' : ''}</h2>
@@ -167,7 +188,12 @@ function nodeSheet(cid, nodeId) {
     ${n.status === 'locked' ? `<button class="btn wide big mt" disabled>${icon('lock')} Finish the step before first</button>`
       : `<button class="btn primary wide big mt" data-go>${n.status === 'done' ? 'Replay' : n.type === 'b' ? '⚔️ Fight' : 'Start'} <span class="muted-in">+XP</span></button>`}
   </div>`);
-  el.querySelector('[data-go]')?.addEventListener('click', () => { close(); startNode(cid, n); });
+  el.querySelector('[data-go]')?.addEventListener('click', () => {
+    close();
+    const due = dueCount(S.cards.filter(x => x.course === cid)).due;
+    if ((n.type === 'l1' || n.type === 'l2') && n.status !== 'done' && due >= 10) reviewGate(cid, n, due);
+    else startNode(cid, n);
+  });
 }
 
 export function startNode(cid, n) {
@@ -182,8 +208,15 @@ export function startNode(cid, n) {
   if (n.type === 'l1' || n.type === 'l2') {
     const cards = lessonCards(cid, u, n.type === 'l1' ? 0 : 1); save();
     const [a, b, c, d] = cards;
-    const items = [{ intro: a }, { intro: b }, a, b, { intro: c }, { intro: d }, c, d, ...shuffle(cards)];
+    // Warm-up: up to 3 due cards from earlier units first, because repeating old stuff daily is the whole point.
+    const fresh = new Set(cards.map(x => x.id));
+    const warm = buildQueue(S.cards.filter(x => x.course === cid && !fresh.has(x.id) && getProg(x.id)?.reviews), 3).filter(x => getProg(x.id).nextReview <= Date.now());
+    const items = [...warm, { intro: a }, { intro: b }, a, b, ...(c ? [{ intro: c }] : []), ...(d ? [{ intro: d }] : []), ...[c, d].filter(Boolean), ...shuffle(cards)];
     startSession({ items, kind: 'lesson', mode: 'mix', onDone: r => (!r.early ? finishNode() : false) });
+  } else if (n.type === 'c') {
+    lessonCards(cid, u, 0); lessonCards(cid, u, 1); save();
+    const cards = u.words.map((w, i) => S.cards.find(x => x.wkey === `${cid}:${u.id}:${i}`));
+    startChat({ cid, unit: u, cards, partner: CHAT_PARTNER[cid] || { name: 'Friend', avatar: '🙂' }, onDone: () => finishNode() });
   } else if (n.type === 'p') {
     unitDeck(cid, u);
     const cards = S.cards.filter(c => c.course === cid && c.wkey.split(':')[1] === u.id);
@@ -193,6 +226,28 @@ export function startNode(cid, n) {
     const d = unitDeck(cid, u);
     startBoss(d.id, 'normal', won => { if (won) finishNode(); });
   }
+}
+
+function reviewCourse(cid) {
+  const cards = S.cards.filter(x => x.course === cid);
+  const q = buildQueue(cards, 10).filter(x => (getProg(x.id)?.nextReview || 0) <= Date.now() && getProg(x.id)?.reviews);
+  if (!q.length) { toast('Nothing due right now. Your brain is up to date ✨'); return; }
+  startSession({ items: q, kind: 'review', mode: 'mix' });
+}
+function reviewGate(cid, n, due) {
+  const { el, close } = openSheet(`<div class="center"><div class="mascot-l">${mascot('confused', 'wobble')}</div>
+    <h2 class="sheet-title">${due} reviews are waiting</h2>
+    <p class="muted">Anki rule: old stuff before new stuff. Otherwise you learn 10 words and forget 20. Two minutes of reviews first?</p>
+    <button class="btn primary wide big mt" data-r>🔁 Review first</button>
+    <button class="btn ghost wide mt-s" data-n>Learn new anyway</button></div>`, { cls: 'sheet-center' });
+  el.querySelector('[data-r]').onclick = () => { close(); reviewCourse(cid); };
+  el.querySelector('[data-n]').onclick = () => { close(); startNode(cid, n); };
+}
+function skipSheet(cid, ui, lvl) {
+  const { el, close } = openSheet(`<h2 class="sheet-title">Skip to ${lvl === 'Core' ? 'here' : `level ${lvl}`}?</h2>
+    <p class="muted">Everything before gets marked as done. Skipped words are <b>not</b> added to your reviews, so only skip what you really know. You can still open skipped units later and play them.</p>
+    <div class="row gap mt"><button class="btn ghost grow" data-close>Cancel</button><button class="btn primary grow" data-ok>Skip</button></div>`);
+  el.querySelector('[data-ok]').onclick = () => { skipToUnit(cid, ui); close(); showCleared = false; renderHome.scrolled = false; refresh(); toast(`Jumped to ${lvl === 'Core' ? 'the next part' : lvl} 🚀`); };
 }
 
 /** Next thing to do on the active path (used by onboarding). */
@@ -227,7 +282,7 @@ export function askConflict(remote) {
 }
 
 export function accountHTML() {
-  if (!cloudConfigured()) return `<p class="muted small">Progress is saved on this device. Accounts switch on once the site owner connects a database (see README). Until then: Export backup keeps you safe.</p>`;
+  if (!cloudConfigured()) return `<p class="muted small">Progress is saved on this device. Accounts aren’t reachable right now (offline, or the site was deployed without its server function). Export backup keeps you safe meanwhile.</p>`;
   const u = cloudUser();
   if (u) {
     const st = cloudStatus();
