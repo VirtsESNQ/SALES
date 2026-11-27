@@ -1,4 +1,4 @@
-// Hand-built SVG art. Every asset is drawn in code — no image generation.
+// Hand-built SVG art. Every asset is drawn in code with no image generation.
 import { SKINS, SUBJECTS } from './data.js';
 
 let gid = 0;

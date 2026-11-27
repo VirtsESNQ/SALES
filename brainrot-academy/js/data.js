@@ -1,4 +1,4 @@
-// Brainrot Academy — static, hand-written content. No AI anywhere.
+// Brainrot Academy: static, hand-written content. No AI anywhere.
 
 export const SUBJECTS = {
   biology:   { name: 'Biology',          icon: '🧬', color: '#7CFF4F', boss: 'The Biology Beast',        bossLine: 'I am made of 37 trillion cells and ALL of them hate you.' },
@@ -20,7 +20,7 @@ export const DECK_COLORS = ['#9B5CFF','#7CFF4F','#3DA9FF','#FFC93C','#FF5FA2','#
 export const FEEDBACK = {
   normal: {
     correct: ['Nice one.', 'Correct!', 'Locked in.', 'That’s the one.', 'Clean recall.', 'Nailed it.', 'Yep, exactly.', 'Memory: working.', 'Smooth.', 'You know this.'],
-    wrong:   ['Not quite — it’ll come back soon.', 'Close enough to learn from.', 'No worries, we’ll replay this one.', 'Now you’ve seen it. That counts.', 'Mistakes are how memory gets built.', 'This one’s on the comeback list.'],
+    wrong:   ['Not quite. It’ll come back soon.', 'Close enough to learn from.', 'No worries, we’ll replay this one.', 'Now you’ve seen it. That counts.', 'Mistakes are how memory gets built.', 'This one’s on the comeback list.'],
   },
   slightly: {
     correct: ['Your neurons are absolutely cooking.', 'Bro actually remembered.', 'Massive brain activity detected.', 'The council approves.', 'You are becoming dangerously intelligent.', 'Neuron goes brrr.', 'Big brain energy confirmed.', 'Certified smart moment.', 'The hippocampus said yes.', 'Lowkey genius behaviour.'],
@@ -68,13 +68,33 @@ export const ACCESSORIES = [
   { id: 'horns',      name: 'Boss Horns',    unlock: { boss: 'hard' } },
 ];
 
+// Scene backgrounds. Files live in assets/bg/sceneNN.jpg; the tint gradient is the fallback.
+export const SCENES = [
+  { id: 'scene01', name: 'Fallen Helmet',     a: '#C9A77C', b: '#4A3520' },
+  { id: 'scene02', name: 'Mirror Garden',     a: '#B08AA8', b: '#3A2038' },
+  { id: 'scene03', name: 'The Viaduct',       a: '#9AA0AA', b: '#1E2228' },
+  { id: 'scene04', name: 'Golden Library',    a: '#F2CF6A', b: '#7A5414' },
+  { id: 'scene05', name: 'Secret Shrine',     a: '#7A4E8C', b: '#160A1E' },
+  { id: 'scene06', name: 'Forum Under Stars', a: '#3A5AA0', b: '#060E26' },
+  { id: 'scene07', name: 'The Emperor',       a: '#F08068', b: '#8A2A1E' },
+  { id: 'scene08', name: 'Snowy Forum',       a: '#B9A6CC', b: '#3E3050' },
+  { id: 'scene09', name: 'Arena Depths',      a: '#F2913A', b: '#4A1406' },
+  { id: 'scene10', name: 'Neptune’s Harbor',  a: '#B8484E', b: '#3A0A10' },
+  { id: 'scene11', name: 'Rainy Pantheon',    a: '#3C6CD8', b: '#0A1A4A' },
+  { id: 'scene12', name: 'Sunset Temple',     a: '#F5B07A', b: '#8A4A1E' },
+  { id: 'scene13', name: 'Misty Arch',        a: '#A4ACE6', b: '#2E3470' },
+  { id: 'scene14', name: 'Marble Hall',       a: '#EDE3D2', b: '#8C7A5E' },
+  { id: 'scene15', name: 'Pyramid Sunset',    a: '#FF9A2E', b: '#5A1E04' },
+  { id: 'scene16', name: 'Pink Atrium',       a: '#E07AAE', b: '#5A1638' },
+  { id: 'scene17', name: 'Volcano Terrace',   a: '#D02A2A', b: '#3A0404' },
+  { id: 'scene18', name: 'Athena’s Peak',     a: '#C2CAD8', b: '#4A5468' },
+  { id: 'scene19', name: 'Overgrown Ruins',   a: '#C8902E', b: '#3A2406' },
+  { id: 'scene20', name: 'Island Temple',     a: '#E86878', b: '#6A1A2A' },
+];
+
 export const BACKGROUNDS = [
-  { id: 'void',      name: 'The Void',    unlock: { level: 1 } },
-  { id: 'synthwave', name: 'Synthwave',   unlock: { level: 4 } },
-  { id: 'toxic',     name: 'Toxic Lab',   unlock: { level: 7 } },
-  { id: 'ocean',     name: 'Deep Ocean',  unlock: { level: 11 } },
-  { id: 'galaxy',    name: 'Galaxy',      unlock: { level: 16 } },
-  { id: 'goldrush',  name: 'Gold Rush',   unlock: { level: 19 } },
+  { id: 'void', name: 'The Void', unlock: { level: 1 } },
+  ...SCENES.map((sc, i) => ({ id: sc.id, name: sc.name, scene: true, unlock: { level: i < 3 ? 1 : 2 + Math.floor((i - 3) * 1.1) } })),
 ];
 
 export const FRAMES = [

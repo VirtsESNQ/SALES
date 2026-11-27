@@ -1,5 +1,5 @@
 // State, spaced repetition, XP, quests, achievements, collectibles.
-// Everything here is deterministic — no randomness affects learning outcomes.
+// Everything here is deterministic; no randomness affects learning outcomes.
 import {
   SUBJECTS, STARTER_DECKS, SKINS, ACCESSORIES, BACKGROUNDS, FRAMES, TITLES,
   ACHIEVEMENTS, ACHIEVEMENT_XP, QUESTS, QUEST_XP,
@@ -32,12 +32,12 @@ function fresh() {
       streak: 0, longestStreak: 0, lastStudyDay: null, prevStudyDay: null,
       title: 'apprentice',
       look: { skin: 'bubblegum', acc: 'none', bg: 'void', frame: 'classic' },
-      settings: { sound: true, music: false, haptics: true, reducedMotion: prefersReduced, brainrot: 'slightly', speedSeconds: 8, speedTimer: true },
+      settings: { sound: true, music: false, haptics: true, reducedMotion: prefersReduced, brainrot: 'slightly', speedSeconds: 8, speedTimer: true, base: 'en', audio: true },
     },
     decks: [], cards: [], progress: {},
     stats: { totalReviews: 0, correct: 0, studyMs: 0, sessions: 0, bossWins: 0, bossHardWins: 0, bossPlayed: 0, recovered: 0, cardsCreated: 0, bestCombo: 0, speedSessions: 0, tinySessions: 0, days: {}, xpDays: {}, sessionBonusDays: {}, comeback: false },
     achievements: {}, collectibles: {}, bossWins: {}, // bossWins: subject -> {easy,normal,hard}
-    quest: null, lastDeckId: null, onboarded: false,
+    quest: null, lastDeckId: null, onboarded: false, courses: {}, activeCourse: null, updatedAt: 0, syncedAt: 0,
     pendingRewards: [],
   };
 }
@@ -51,14 +51,19 @@ export function load() {
   for (const k of Object.keys(f.stats)) if (S.stats[k] === undefined) S.stats[k] = f.stats[k];
   for (const k of Object.keys(f.user.settings)) if (S.user.settings[k] === undefined) S.user.settings[k] = f.user.settings[k];
   for (const k of Object.keys(f.user.look)) if (S.user.look[k] === undefined) S.user.look[k] = f.user.look[k];
-  if (!S.decks.length && !S.onboarded) seedStarter();
-  save();
+  save(true);
   return S;
 }
 
 let saveErrShown = false;
-export function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); saveErrShown = false; return true; }
+/** quiet = bookkeeping only (no "local change" timestamp, no cloud push). */
+export function save(quiet = false) {
+  if (!quiet) S.updatedAt = Date.now();
+  try {
+    localStorage.setItem(KEY, JSON.stringify(S)); saveErrShown = false;
+    if (!quiet) window.dispatchEvent(new Event('ba:saved'));
+    return true;
+  }
   catch (e) {
     if (!saveErrShown) { saveErrShown = true; window.dispatchEvent(new CustomEvent('ba:storage-full')); }
     return false;
@@ -98,7 +103,7 @@ export const getCard = id => S.cards.find(c => c.id === id);
 export const deckCards = id => S.cards.filter(c => c.deckId === id);
 
 export function addCard(data, silent) {
-  const card = { id: uid(), deckId: data.deckId, front: data.front.trim(), back: data.back.trim(), hint: data.hint || '', example: data.example || '', funny: data.funny || '', tags: data.tags || [], image: data.image || '', createdAt: Date.now() };
+  const card = { ...data, id: uid(), deckId: data.deckId, front: data.front.trim(), back: data.back.trim(), hint: data.hint || '', example: data.example || '', funny: data.funny || '', tags: data.tags || [], image: data.image || '', createdAt: Date.now() };
   S.cards.push(card);
   if (!silent) { S.stats.cardsCreated++; questEvent('create', 1); save(); checkAll(); }
   return card;
@@ -143,6 +148,7 @@ function intervalForStep(p) {
 /** grade: 'good' | 'almost' | 'again'. Returns info used for XP and quests. */
 export function grade(cardId, g, now = Date.now()) {
   const p = prog(cardId);
+  const prevLast = p.lastReviewed;
   const info = { isNew: p.reviews === 0, wasDue: isDue(p, now), wasTricky: p.lapses > 0, wasMastered: isMastered(p), recovered: false, masteredNow: false, hard: p.difficulty >= 0.5 || p.lapses >= 2, lastReviewed: p.lastReviewed };
   p.reviews++; p.lastReviewed = now;
   if (g === 'again') {
@@ -158,7 +164,9 @@ export function grade(cardId, g, now = Date.now()) {
     p.nextReview = startOfDay(now) + p.interval * DAY;
   } else {
     p.correct++;
-    p.step++;
+    // Seeing a card twice in one sitting only proves short-term memory: no promotion beyond step 1.
+    const sameSitting = p.step >= 1 && now - prevLast < 20 * MIN;
+    if (!sameSitting) p.step++;
     p.interval = intervalForStep(p);
     p.difficulty = Math.max(0, p.difficulty - 0.05);
     p.nextReview = startOfDay(now) + p.interval * DAY;
@@ -227,6 +235,7 @@ export function addXP(amount) {
   const k = dayKey(); S.stats.xpDays[k] = (S.stats.xpDays[k] || 0) + amount;
   const after = levelInfo().level;
   const ups = [];
+  checkGoal();
   for (let l = before + 1; l <= after; l++) {
     ups.push(l);
     S.pendingRewards.push({ type: 'level', level: l, unlocks: unlocksForLevel(l) });
@@ -258,30 +267,74 @@ export function unlocksForLevel(l) {
 }
 export const currentTitle = () => (TITLES.find(t => t.id === S.user.title) || TITLES[0]).name;
 
-// ── Streak (flexible) ────────────────────────────────────────────
-// One answered card counts as a study day. One missed day is forgiven.
-// Missing more never shames: you just start a new streak, and get a welcome back.
+// ── Daily goal + streak ──────────────────────────────────────────
+// A day counts when you hit your daily XP goal (30 / 60 / 120). Streak freezes are earned
+// (start with 1, +1 every 7 streak days, max 2) and get used automatically for missed days.
+export const GOALS = [
+  { xp: 30, name: 'Chill', desc: '≈ 1 minute' },
+  { xp: 60, name: 'Regular', desc: '≈ 1 lesson' },
+  { xp: 120, name: 'Locked in', desc: '≈ 2 lessons' },
+];
+export const MILESTONES = [3, 7, 14, 30, 50, 100, 200, 365];
+const u = () => S.user;
+export const dailyGoal = () => u().goal || 60;
+export const todayXP = () => S.stats.xpDays[dayKey()] || 0;
+
 export function touchStudyDay(now = Date.now()) {
-  const u = S.user, today = dayKey(now);
+  const today = dayKey(now);
   S.stats.days[today] = (S.stats.days[today] || 0) + 1;
-  if (u.lastStudyDay === today) return;
-  if (!u.lastStudyDay) u.streak = 1;
-  else {
-    const gap = daysBetween(u.lastStudyDay, today);
-    if (gap <= 2) u.streak += 1;
-    else { u.streak = 1; if (gap >= 3) S.stats.comeback = true; }
+  if (u().lastStudyDay && u().lastStudyDay !== today && daysBetween(u().lastStudyDay, today) >= 3) S.stats.comeback = true;
+  u().lastStudyDay = today;
+}
+
+/** Run on app start: spends freezes on missed days, or ends the streak. */
+export function settleStreak() {
+  const U = u(); U.frozen ||= {}; if (U.freezes === undefined) U.freezes = 1;
+  if (!U.lastGoalDay || !U.streak) return null;
+  const today = dayKey();
+  const missed = daysBetween(U.lastGoalDay, today) - 1;
+  if (missed <= 0) return null;
+  if (missed <= U.freezes) {
+    for (let i = 1; i <= missed; i++) U.frozen[dayKey(Date.now() - i * DAY)] = true;
+    U.freezes -= missed;
+    U.lastGoalDay = dayKey(Date.now() - DAY);
+    save(true);
+    return { type: 'frozen', used: missed };
   }
-  u.prevStudyDay = u.lastStudyDay;
-  u.lastStudyDay = today;
-  u.longestStreak = Math.max(u.longestStreak, u.streak);
+  const lost = U.streak; U.streak = 0; save(true);
+  return { type: 'lost', lost };
+}
+
+/** Called after XP is added: completes the day when the goal is reached. */
+function checkGoal() {
+  const U = u(), today = dayKey();
+  if (U.lastGoalDay === today || todayXP() < dailyGoal()) return;
+  const yesterday = dayKey(Date.now() - DAY);
+  U.streak = U.lastGoalDay === yesterday ? (U.streak || 0) + 1 : 1;
+  U.lastGoalDay = today;
+  U.longestStreak = Math.max(U.longestStreak || 0, U.streak);
+  let freeze = false;
+  if (U.streak % 7 === 0 && (U.freezes || 0) < 2) { U.freezes = (U.freezes || 0) + 1; freeze = true; }
+  S.pendingRewards.push({ type: 'goal', streak: U.streak, milestone: MILESTONES.includes(U.streak), freeze });
+}
+export const goalDoneToday = () => u().lastGoalDay === dayKey();
+export function displayStreak() {
+  const U = u(); if (!U.lastGoalDay) return 0;
+  return daysBetween(U.lastGoalDay, dayKey()) <= 1 ? U.streak : 0;
 }
 export function daysAway() {
   if (!S.user.lastStudyDay) return 0;
   return daysBetween(S.user.lastStudyDay, dayKey());
 }
-export function displayStreak() {
-  const away = daysAway();
-  return away > 2 ? 0 : S.user.streak;
+/** Last 7 days for the week strip: 'goal' | 'frozen' | 'some' | 'none' | 'today' */
+export function weekStrip() {
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const t = Date.now() - i * DAY, k = dayKey(t);
+    const goal = (S.stats.xpDays[k] || 0) >= dailyGoal() || u().lastGoalDay === k;
+    out.push({ k, label: new Date(t).toLocaleDateString(undefined, { weekday: 'narrow' }), state: goal ? 'goal' : u().frozen?.[k] ? 'frozen' : S.stats.days[k] ? 'some' : 'none', today: i === 0 });
+  }
+  return out;
 }
 
 // ── Daily quest ──────────────────────────────────────────────────
@@ -379,6 +432,7 @@ const ACH_TESTS = {
 
 /** Re-evaluates collectibles + achievements; queues rewards. Loops because rewards can chain. */
 export function checkAll() {
+  let any = false;
   for (let pass = 0; pass < 3; pass++) {
     let changed = false;
     for (const d of collectibleDefs()) {
@@ -388,8 +442,9 @@ export function checkAll() {
       if (!S.achievements[a.id] && ACH_TESTS[a.id]()) { S.achievements[a.id] = Date.now(); S.pendingRewards.push({ type: 'achievement', id: a.id }); addXP(ACHIEVEMENT_XP); changed = true; }
     }
     if (!changed) break;
+    any = true;
   }
-  save();
+  if (any) save();
 }
 
 export function takeRewards() { const r = S.pendingRewards.splice(0); save(); return r; }

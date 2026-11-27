@@ -1,4 +1,4 @@
-// Sound (synthesized with WebAudio — no audio files), haptics, particles, toasts, modals.
+// Sound (synthesized with WebAudio, no audio files), haptics, particles, toasts, modals.
 import { S } from './core.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -141,3 +141,21 @@ export function pickFresh(key, list) {
   return list[i];
 }
 export const shuffle = arr => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ── Pronunciation (browser text-to-speech, deterministic, no AI service) ──
+let voices = [];
+const loadVoices = () => { try { voices = speechSynthesis.getVoices(); } catch {} };
+if (typeof speechSynthesis !== 'undefined') { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+export function speak(text, lang, force = false) {
+  if (typeof speechSynthesis === 'undefined' || !lang) return;
+  if (!force && !S.user.settings.audio) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang; u.rate = 0.85;
+    const L = lang.toLowerCase();
+    const v = voices.find(v => v.lang.replace('_', '-').toLowerCase() === L) || voices.find(v => v.lang.toLowerCase().startsWith(L.slice(0, 2)));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  } catch {}
+}

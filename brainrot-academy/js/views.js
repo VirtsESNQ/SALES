@@ -3,9 +3,11 @@ import {
   S, save, levelInfo, ensureQuest, questDef, skipQuest, getDeck, deckCards, addDeck, updateDeck, deleteDeck,
   addCard, updateCard, deleteCard, duplicateCard, moveCard, getProg, cardState, masteryOf, isMastered, dueCount,
   displayStreak, daysAway, dayKey, collectibleDefs, COSMETICS, isUnlocked, currentTitle, favoriteSubject,
-  masteredCount, replaceState, resetAll, checkAll, takeRewards, getCard, DAY,
+  masteredCount, replaceState, resetAll, checkAll, takeRewards, getCard, DAY, GOALS,
 } from './core.js';
-import { SUBJECTS, DECK_ICONS, DECK_COLORS, BRAINROT_LEVELS, ACHIEVEMENTS, QUESTS, SKINS, QUEST_XP } from './data.js';
+import { COURSES, applyBaseLanguage } from './courses.js';
+import { accountHTML, bindAccount, reminderICS, courseBadge, onboarding } from './home.js';
+import { SCENES, SUBJECTS, DECK_ICONS, DECK_COLORS, BRAINROT_LEVELS, ACHIEVEMENTS, QUESTS, SKINS, QUEST_XP } from './data.js';
 import { brainSVG, bossSVG, icon } from './art.js';
 import { esc, $, $$, openSheet, confirmSheet, toast, readImage, download, sfx, haptic, setMusic, burstAt } from './fx.js';
 import { mascot, xpBar, collectibleCard, inspectCollectible, RARITY, RARITY_ORDER, showRewards, tiltify } from './ui.js';
@@ -51,81 +53,6 @@ function greeting() {
 }
 
 // ─────────────────────────────────────────────────────────────────
-export function renderHome(el) {
-  ensureQuest();
-  const q = S.quest, qd = questDef();
-  const last = getDeck(S.lastDeckId) || [...S.decks].sort((a, b) => dueCount(deckCards(b.id)).due - dueCount(deckCards(a.id)).due)[0];
-  const streak = displayStreak();
-  const allDue = dueCount(S.cards);
-  const bossDeck = S.decks.find(d => deckCards(d.id).length >= 4);
-  el.innerHTML = `
-  <section class="home-hero">
-    <div class="hero-top">
-      <div><div class="eyebrow">${esc(currentTitle())}</div><h1 class="hello">${S.user.name ? esc(S.user.name) : 'Brainrot Academy'}</h1></div>
-      <div class="streak-chip ${streak ? '' : 'off'}" title="Flexible streak: one card a day keeps it going. One missed day is forgiven.">${icon('flame')}<b>${streak}</b><span>day${streak === 1 ? '' : 's'}</span></div>
-    </div>
-    <div class="hero-mascot">
-      <button class="mascot-btn" data-poke aria-label="Poke your brain">${mascot(homeExpr(), 'idle')}</button>
-      <div class="bubble hero-bubble">${greeting()}</div>
-    </div>
-    ${xpBar()}
-  </section>
-
-  <button class="mega-btn" data-quick>
-    <span class="mega-ico">${icon('play')}</span>
-    <span class="mega-txt"><b>Study for 1 minute</b><small>${allDue.due ? `${allDue.due} card${allDue.due > 1 ? 's' : ''} ready for review` : allDue.fresh ? `${allDue.fresh} new card${allDue.fresh > 1 ? 's' : ''} to learn` : 'Practice anything, anytime'}</small></span>
-  </button>
-  <div class="len-row">
-    <button class="len" data-len="tiny"><b>30s</b><small>just start</small></button>
-    <button class="len" data-len="medium"><b>5 min</b><small>short session</small></button>
-    <button class="len" data-len="endless"><b>∞</b><small>until I stop</small></button>
-  </div>
-
-  ${last ? (() => { const cs = deckCards(last.id), dc = dueCount(cs), m = cs.filter(c => isMastered(getProg(c.id))).length; return `
-  <section class="card-panel continue" style="--dc:${last.color}">
-    <div class="cp-head"><span class="eyebrow">Continue studying</span></div>
-    <div class="cont-row">
-      <div class="deck-ico big" style="background:${last.color}22;border-color:${last.color}55">${last.icon}</div>
-      <div class="grow"><b class="deck-name">${esc(last.name)}</b>
-        <div class="muted small">${dc.due} due · ${dc.fresh} new · ${m}/${cs.length} mastered</div>
-        <div class="bar thin mt-s"><i style="width:${cs.length ? m / cs.length * 100 : 0}%;background:${last.color}"></i></div></div>
-      <button class="btn primary" data-continue="${last.id}">Continue</button>
-    </div>
-  </section>`; })() : ''}
-
-  ${qd ? `<section class="card-panel quest ${q.done ? 'done' : ''}">
-    <div class="cp-head"><span class="eyebrow">Daily quest</span><span class="reward-pill">+${QUEST_XP} XP</span></div>
-    <div class="quest-row">
-      <div class="quest-ico">${q.done ? '✅' : qd.icon}</div>
-      <div class="grow"><b>${esc(qd.name)}</b><div class="bar thin mt-s"><i style="width:${q.progress / qd.target * 100}%"></i></div>
-      <div class="muted small mt-s">${q.done ? 'Done! See you tomorrow ✨' : `${q.progress} / ${qd.target}`}</div></div>
-      ${q.done ? '' : `<button class="icon-btn ghost" data-skip title="Swap quest (no penalty)" aria-label="Swap quest">${icon('skip')}</button>`}
-    </div>
-  </section>` : ''}
-
-  ${bossDeck ? `<button class="card-panel boss-teaser" data-boss style="--bc:${(SUBJECTS[bossDeck.subject] || SUBJECTS.other).color}">
-    <div class="bt-art"><div class="mini-boss">${bossSVG(bossDeck.subject)}</div></div>
-    <div class="grow left"><span class="eyebrow">Boss battle</span><b>${esc((SUBJECTS[bossDeck.subject] || SUBJECTS.other).boss)} awaits</b><div class="muted small">10 questions. Beat it for +100 XP and a trophy.</div></div>
-    <span class="chev">${icon('sword')}</span>
-  </button>` : ''}
-  `;
-
-  el.querySelector('[data-quick]').onclick = () => study('short');
-  el.querySelectorAll('[data-len]').forEach(b => b.onclick = () => study(b.dataset.len));
-  el.querySelector('[data-continue]')?.addEventListener('click', e => study('short', e.currentTarget.dataset.continue));
-  el.querySelector('[data-skip]')?.addEventListener('click', () => { skipQuest(); sfx('tap'); refresh(); });
-  el.querySelector('[data-boss]')?.addEventListener('click', () => bossPicker());
-  const poke = el.querySelector('[data-poke]');
-  poke.onclick = () => {
-    const exprs = ['excited', 'happy', 'celebrating', 'confused'];
-    poke.dataset.n = (+poke.dataset.n || 0) + 1;
-    poke.innerHTML = mascot(exprs[poke.dataset.n % exprs.length], 'hop');
-    el.querySelector('.hero-bubble').textContent = ['Hehe. That tickles.', 'I run on flashcards, you know.', 'Feed me knowledge!', 'Boop.', 'Did you know I’m 60% fat? Rude.'][poke.dataset.n % 5];
-    sfx('tap'); haptic(8);
-  };
-}
-
-// ─────────────────────────────────────────────────────────────────
 export function renderStudy(el) {
   const st = S.user.settings;
   st.studyMode ||= 'mix'; st.studyLen ||= 'short';
@@ -165,7 +92,7 @@ function deckTile(d) {
   const sub = SUBJECTS[d.subject] || SUBJECTS.other;
   return `<div class="deck-tile" data-deck="${d.id}" role="button" tabindex="0" style="--dc:${d.color}">
     ${d.cover ? `<div class="dt-cover" style="background-image:url(${d.cover})"></div>` : ''}
-    <div class="deck-ico" style="background:${d.color}22;border-color:${d.color}55">${d.icon}</div>
+    ${d.course ? courseBadge(d.course, 46) : `<div class="deck-ico" style="background:${d.color}22;border-color:${d.color}55">${d.icon}</div>`}
     <div class="grow">
       <b class="deck-name">${esc(d.name)}</b>
       <div class="muted small">${sub.name} · ${cs.length} card${cs.length === 1 ? '' : 's'}</div>
@@ -212,7 +139,7 @@ export function renderDeck(el, id) {
   const draw = () => {
     const q = deckSearch.trim().toLowerCase();
     const shown = cs.filter(c => !q || (q.startsWith('#') ? (c.tags || []).some(t => t.toLowerCase().includes(q.slice(1))) : (c.front + ' ' + c.back + ' ' + (c.tags || []).join(' ')).toLowerCase().includes(q)));
-    list.innerHTML = shown.length ? shown.map(cardRow).join('') : `<div class="empty small"><p>${cs.length ? 'No matches.' : 'No cards yet. Add your first one — it takes 10 seconds.'}</p></div>`;
+    list.innerHTML = shown.length ? shown.map(cardRow).join('') : `<div class="empty small"><p>${cs.length ? 'No matches.' : 'No cards yet. Add your first one, it takes 10 seconds.'}</p></div>`;
     list.querySelectorAll('[data-card]').forEach(r => r.onclick = () => cardMenu(r.dataset.card));
   };
   draw();
@@ -238,7 +165,7 @@ function cardRow(c) {
 
 function cardMenu(id) {
   const c = getCard(id); const p = getProg(id);
-  const next = p && p.reviews ? (p.nextReview <= Date.now() ? 'now' : new Date(p.nextReview).toLocaleDateString()) : '—';
+  const next = p && p.reviews ? (p.nextReview <= Date.now() ? 'now' : new Date(p.nextReview).toLocaleDateString()) : 'not yet';
   const { el, close } = openSheet(`<h2 class="sheet-title">${esc(c.front)}</h2><p class="muted">${esc(c.back)}</p>
     <div class="mini-stats"><span>Reviews <b>${p?.reviews || 0}</b></span><span>Correct <b>${p?.correct || 0}</b></span><span>Missed <b>${p?.incorrect || 0}</b></span><span>Next <b>${next}</b></span></div>
     <div class="menu-list">
@@ -519,7 +446,7 @@ export function renderProgress(el) {
     <div class="eyebrow">Mastery by deck</div>
     ${S.decks.map(d => { const cs = deckCards(d.id); const m = cs.filter(c => isMastered(getProg(c.id))).length; return `<div class="deck-prog"><span>${d.icon} ${esc(d.name)}</span><span class="muted small">${m}/${cs.length}</span><div class="bar thin"><i style="width:${cs.length ? m / cs.length * 100 : 0}%;background:${d.color}"></i></div></div>`; }).join('') || '<p class="muted">No decks yet.</p>'}
   </section>
-  <p class="muted small center">Streak: ${displayStreak()} (best ${S.user.longestStreak}). Streaks are flexible — one card counts, one missed day is forgiven.</p>`;
+  <p class="muted small center">🔥 Streak ${displayStreak()} · best ${S.user.longestStreak || 0} · 🧊 ${S.user.freezes ?? 1} freeze${(S.user.freezes ?? 1) === 1 ? '' : 's'}. Hit your daily goal to grow it. Freezes are earned every 7 days and save you on a missed day.</p>`;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -534,7 +461,7 @@ export function renderProfile(el) {
   const preview = it => {
     if (profTab === 'skin') return brainSVG({ skin: it.id, acc: look.acc, expr: 'happy' });
     if (profTab === 'acc') return brainSVG({ skin: look.skin, acc: it.id, expr: 'happy' });
-    if (profTab === 'bg') return `<div class="bg-swatch bg-${it.id}"></div>`;
+    if (profTab === 'bg') { const sc = SCENES.find(x => x.id === it.id); return sc ? `<div class="bg-swatch" style="background-image:url(assets/bg/${sc.id}.jpg),linear-gradient(160deg,${sc.a},${sc.b})"></div>` : `<div class="bg-swatch bg-${it.id}"></div>`; }
     if (profTab === 'frame') return `<div class="frame-swatch f-${it.id}"><span>★</span></div>`;
     return `<div class="title-swatch">${esc(it.name)}</div>`;
   };
@@ -548,7 +475,7 @@ export function renderProfile(el) {
       <div><b>${li.level}</b><span>level</span></div>
       <div><b>${masteredCount()}</b><span>mastered</span></div>
       <div><b>${Object.keys(S.collectibles).length}</b><span>collectibles</span></div>
-      <div><b>${fav ? fav.icon : '—'}</b><span>${fav ? esc(fav.name) : 'fav subject'}</span></div>
+      <div><b>${fav ? fav.icon : '🤷'}</b><span>${fav ? esc(fav.name) : 'fav subject'}</span></div>
     </div>
   </section>
 
@@ -559,10 +486,21 @@ export function renderProfile(el) {
       <div class="cos-prev">${preview(it)}</div><b>${esc(it.name)}</b><small>${un ? (cur === it.id ? 'Equipped' : 'Unlocked') : `${icon('lock')} ${unlockText(it)}`}</small></button>`; }).join('')}</div>
   </section>
 
+  <section class="card-panel acct">
+    <div class="eyebrow">Account</div>
+    <div class="mt-s">${accountHTML()}</div>
+  </section>
+
   <section class="card-panel settings">
-    <div class="eyebrow">Brainrot mode</div>
+    <div class="eyebrow">Daily goal</div>
+    <div class="seg mt-s">${GOALS.map(g => `<button class="${(S.user.goal || 60) === g.xp ? 'on' : ''}" data-goal="${g.xp}"><b>${g.name}</b><small>${g.xp} XP · ${g.desc}</small></button>`).join('')}</div>
+    <div class="row gap mt-s reminder"><span class="grow small">📅 Daily reminder in your calendar</span><input type="time" value="19:00" data-rtime aria-label="Reminder time"><button class="btn small" data-remind>Add</button></div>
+    <div class="eyebrow mt">Translations in</div>
+    <div class="seg mt-s">${[['en', '🇬🇧 English'], ['de', '🇩🇪 Deutsch']].map(([k, n]) => `<button class="${(st.base || 'en') === k ? 'on' : ''}" data-base="${k}"><b>${n}</b></button>`).join('')}</div>
+    <div class="eyebrow mt">Brainrot mode</div>
     <div class="seg mt-s">${BRAINROT_LEVELS.map(b => `<button class="${st.brainrot === b.id ? 'on' : ''}" data-br="${b.id}"><b>${b.name}</b><small>${b.desc}</small></button>`).join('')}</div>
     <div class="eyebrow mt">Settings</div>
+    ${toggle('audio', 'Pronunciation audio', st.audio)}
     ${toggle('sound', 'Sound effects', st.sound)}
     ${toggle('music', 'Lo-fi music', st.music)}
     ${toggle('haptics', 'Haptic feedback', st.haptics)}
@@ -573,7 +511,7 @@ export function renderProfile(el) {
 
   <section class="card-panel">
     <div class="eyebrow">Your data</div>
-    <p class="muted small">Everything lives on this device — works offline, no account needed. Back it up anytime.</p>
+    <p class="muted small">Everything works offline. With an account it also syncs to the cloud. Backups work either way.</p>
     <div class="row gap wrap-row mt-s">
       <button class="btn small grow" data-backup>${icon('download')} Export backup</button>
       <label class="btn small grow">${icon('upload')} Restore backup<input type="file" accept=".json,application/json" hidden data-restore></label>
@@ -592,6 +530,10 @@ export function renderProfile(el) {
     save(); sfx('correct'); haptic(8); applyLook(); refresh();
   });
   el.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { st.brainrot = b.dataset.br; save(); sfx('tap'); refresh(); });
+  el.querySelectorAll('[data-goal]').forEach(b => b.onclick = () => { S.user.goal = +b.dataset.goal; save(); sfx('tap'); refresh(); });
+  el.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { st.base = b.dataset.base; applyBaseLanguage(); sfx('tap'); refresh(); });
+  el.querySelector('[data-remind]').onclick = () => reminderICS(el.querySelector('[data-rtime]').value || '19:00');
+  bindAccount(el.querySelector('.acct'));
   el.querySelectorAll('[data-tg]').forEach(inp => inp.onchange = () => {
     st[inp.dataset.tg] = inp.checked; save();
     if (inp.dataset.tg === 'music') setMusic(inp.checked);
@@ -610,42 +552,11 @@ export function renderProfile(el) {
 const toggle = (k, label, on) => `<label class="set-row"><span>${label}</span><input type="checkbox" class="switch" data-tg="${k}" ${on ? 'checked' : ''}></label>`;
 
 export function applyLook() {
-  const b = document.body;
+  const b = document.body, bg = S.user.look.bg;
   b.className = b.className.replace(/\bbg-\S+/g, '').trim();
-  b.classList.add('bg-' + S.user.look.bg);
+  const sc = SCENES.find(x => x.id === bg);
+  if (sc) { b.classList.add('bg-scene'); b.style.setProperty('--scene', `url(assets/bg/${sc.id}.jpg), linear-gradient(160deg, ${sc.a}, ${sc.b})`); }
+  else { b.classList.add('bg-' + (['void', 'synthwave', 'toxic', 'ocean', 'galaxy', 'goldrush'].includes(bg) ? bg : 'void')); b.style.removeProperty('--scene'); }
   document.documentElement.classList.toggle('reduce-motion', !!S.user.settings.reducedMotion);
 }
 
-// ── Onboarding ───────────────────────────────────────────────────
-export function onboarding() {
-  if (S.onboarded) return;
-  let step = 0, name = '', vibe = S.user.settings.brainrot;
-  const { el, close } = openSheet('<div class="onb"></div>', { cls: 'sheet-center onb-wrap', dismissable: false });
-  const box = el.querySelector('.onb');
-  const draw = () => {
-    if (step === 0) box.innerHTML = `<div class="mascot-xl">${mascot('excited', 'bounce-in')}</div>
-      <h1 class="onb-title">Brainrot Academy</h1><p class="onb-sub">The flashcard game for people who hate studying but still want to learn.</p>
-      <ul class="onb-points"><li>🎮 Tiny 30-second sessions</li><li>🧠 Smart reviews so you actually remember</li><li>🃏 Collect cards, level up, beat bosses</li></ul>
-      <input class="name-input" placeholder="What should I call you?" maxlength="24" aria-label="Your name" autofocus>
-      <button class="btn primary wide big mt" data-n>Let’s go</button>`;
-    if (step === 1) box.innerHTML = `<div class="mascot-l">${mascot('confused', 'wobble')}</div>
-      <h2 class="onb-title s">How cooked do you want it?</h2><p class="onb-sub">Changes the jokes and effects — never the learning. Change it anytime.</p>
-      <div class="seg col">${BRAINROT_LEVELS.map(b => `<button class="${vibe === b.id ? 'on' : ''}" data-v="${b.id}"><b>${b.name}</b><small>${b.desc}</small></button>`).join('')}</div>
-      <button class="btn primary wide big mt" data-n>Next</button>`;
-    if (step === 2) box.innerHTML = `<div class="mascot-l">${mascot('celebrating', 'bounce-in')}</div>
-      <h2 class="onb-title s">You’re in${name ? ', ' + esc(name) : ''}!</h2><p class="onb-sub">I loaded two starter decks so you can play right now. Make your own anytime — or import from CSV.</p>
-      <button class="btn primary wide big mt" data-play>${icon('play')} Play your first 30 seconds</button>
-      <button class="btn ghost wide mt-s" data-n>Look around first</button>`;
-    box.querySelector('.name-input')?.addEventListener('input', e => name = e.target.value.trim());
-    box.querySelector('.name-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') box.querySelector('[data-n]').click(); });
-    box.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { vibe = b.dataset.v; box.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x === b)); sfx('tap'); });
-    box.querySelector('[data-n]').onclick = () => { sfx('tap'); if (step < 2) { step++; draw(); } else done(false); };
-    box.querySelector('[data-play]')?.addEventListener('click', () => done(true));
-  };
-  const done = play => {
-    S.user.name = name; S.user.settings.brainrot = vibe; S.onboarded = true; save();
-    close(); refresh();
-    if (play) setTimeout(() => startSession({ size: 3, kind: 'tiny', mode: 'mix' }), 200);
-  };
-  draw();
-}

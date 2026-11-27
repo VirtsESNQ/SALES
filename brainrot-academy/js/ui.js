@@ -83,9 +83,26 @@ export async function showRewards(list) {
     }
   }
   for (const r of list) {
+    if (r.type === 'goal') await goalSheet(r);
     if (r.type === 'level') await levelUpSheet(r);
     if (r.type === 'collectible') await collectibleReveal(r.id);
   }
+}
+
+const STREAK_LINES = ['The flame lives. See you tomorrow.', 'Another day, another brain cell saved.', 'Consistency is the cheat code. You’re using it.', 'Your future self just got a little smarter.', 'Daily goal done. TikTok can have you now.'];
+function goalSheet(r) {
+  return new Promise(res => {
+    sfx('level'); haptic([20, 40, 60]);
+    const big = r.milestone || r.streak === 1;
+    const { el } = openSheet(`<div class="center goal-up ${big ? 'big' : ''}">
+      <div class="flame-wrap"><div class="flame">🔥</div><div class="flame-num">${r.streak}</div></div>
+      <div class="eyebrow">${r.milestone ? 'Streak milestone' : 'Daily goal done'}</div>
+      <h2 class="lu-title">${r.streak === 1 ? 'Day 1. The hardest one.' : `${r.streak} day streak!`}</h2>
+      <p class="muted">${r.milestone ? `${r.streak} days in a row. Most people quit after 3. You didn’t.` : STREAK_LINES[r.streak % STREAK_LINES.length]}</p>
+      ${r.freeze ? '<div class="unlock"><span>🧊 Streak freeze earned</span><b>Saves you on a missed day</b></div>' : ''}
+      <button class="btn primary wide mt" data-close autofocus>${r.streak === 1 ? 'Day 2 tomorrow' : 'Keep it going'}</button></div>`, { cls: 'sheet-center', onClose: res });
+    setTimeout(() => { const b = el.querySelector('.flame-wrap').getBoundingClientRect(); burst(b.left + b.width / 2, b.top + b.height / 2, big ? 60 : 30, big ? 1.8 : 1.2); }, 200);
+  });
 }
 
 function levelUpSheet(r) {

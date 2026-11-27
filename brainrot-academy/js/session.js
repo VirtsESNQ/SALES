@@ -5,7 +5,8 @@ import {
 } from './core.js';
 import { FEEDBACK, SUBJECTS, SESSION_LINES } from './data.js';
 import { bossSVG, icon } from './art.js';
-import { esc, $, sfx, haptic, burstAt, floatAt, shake, pickFresh, shuffle, toast, motionOK, burst } from './fx.js';
+import { esc, $, sfx, haptic, burstAt, floatAt, shake, pickFresh, shuffle, toast, motionOK, burst, speak } from './fx.js';
+import { COURSES, coursePool } from './courses.js';
 import { mascot, showRewards } from './ui.js';
 
 let onExit = () => {};
@@ -13,18 +14,22 @@ export function setExitHandler(fn) { onExit = fn; }
 
 const norm = s => s.trim().toLowerCase().replace(/\s+/g, ' ');
 
-function mcOptions(card) {
-  if (card.back.length > 90) return null;
-  const seen = new Set([norm(card.back)]);
+function mcOptions(card, reverse = false) {
+  const right = reverse ? card.front : card.back;
+  if (right.length > 90) return null;
+  const seen = new Set([norm(right)]);
   const pool = [];
-  for (const c of shuffle(deckCards(card.deckId))) {
-    const k = norm(c.back);
-    if (!seen.has(k) && c.back.length <= 90) { seen.add(k); pool.push(c.back); }
+  const cands = card.course ? shuffle(coursePool(card, reverse)) : shuffle(deckCards(card.deckId)).map(c => reverse ? c.front : c.back);
+  for (const v of cands) {
+    const k = norm(v);
+    if (!seen.has(k) && v.length <= 90) { seen.add(k); pool.push(v); }
     if (pool.length === 3) break;
   }
-  if (pool.length < 3) return null; // not enough unique answers → fall back to recall
-  return shuffle([card.back, ...pool]);
+  if (pool.length < 3) return null; // not enough unique answers: fall back to recall
+  return shuffle([right, ...pool]);
 }
+
+const speakBtn = card => card.lang ? `<button class="speak" data-speak="${esc(card.front)}" data-lang="${card.lang}" aria-label="Play pronunciation">🔊</button>` : '';
 
 function feedbackLine(correct) {
   const lvl = S.user.settings.brainrot;
@@ -32,11 +37,25 @@ function feedbackLine(correct) {
   return pickFresh(lvl + correct, correct ? set.correct : set.wrong);
 }
 
-function cardFace(card, { side = 'front', showHint = false } = {}) {
+function cardFace(card, { side = 'front', reverse = false } = {}) {
+  const lang = card.lang ? ` lang="${card.lang.slice(0, 2)}"` : '';
   if (side === 'front') {
+    if (reverse) {
+      const c = COURSES[card.course];
+      return `${card.emoji ? `<div class="cf-emoji">${card.emoji}</div>` : ''}<div class="cf-text">${esc(card.back)}</div>
+        <div class="cf-sub">${c ? `Which ${c.name} word is it?` : 'Which one matches?'}</div>`;
+    }
+    const peek = card.reading || card.hint;
     return `${card.image ? `<img class="cf-img" src="${card.image}" alt="">` : ''}
-      <div class="cf-text">${esc(card.front)}</div>
-      ${card.hint ? `<button class="hint-btn ${showHint ? 'open' : ''}" data-hint>${showHint ? esc(card.hint) : '💡 Hint'}</button>` : ''}`;
+      <div class="cf-text ${card.lang ? 'word' : ''}"${lang}>${esc(card.front)}</div>
+      ${speakBtn(card)}
+      ${peek ? `<button class="hint-btn" data-hint>${card.reading ? (card.course === 'zh' ? '👀 Pinyin' : '👀 How to say it') : '💡 Hint'}</button>` : ''}`;
+  }
+  if (card.lang) {
+    return `<div class="cf-label">Answer</div>
+      <div class="cf-word"${lang}>${esc(card.front)} ${speakBtn(card)}</div>
+      ${card.reading ? `<div class="cf-read">${esc(card.reading)}</div>` : ''}
+      <div class="cf-text ans">${card.emoji ? card.emoji + ' ' : ''}${esc(card.back)}</div>`;
   }
   return `<div class="cf-q">${esc(card.front)}</div><div class="cf-label">Answer</div><div class="cf-text ans">${esc(card.back)}</div>
     ${card.example ? `<div class="cf-ex"><b>Example:</b> ${esc(card.example)}</div>` : ''}`;
@@ -47,15 +66,16 @@ function cardFace(card, { side = 'front', showHint = false } = {}) {
 // ─────────────────────────────────────────────────────────────────
 let T = null; // active session
 
-export function startSession({ deckId = null, size = 5, mode = 'mix', kind = 'short', label = '' } = {}) {
-  const pool = deckId ? deckCards(deckId) : S.cards;
-  if (!pool.length) { toast('No cards yet — add a few first ✏️'); return false; }
-  const endless = size === Infinity;
-  const queue = buildQueue(pool, endless ? 12 : size);
+export function startSession({ deckId = null, size = 5, mode = 'mix', kind = 'short', label = '', items = null, onDone = null } = {}) {
+  const pool = items ? [...new Set(items.filter(x => !x.intro))] : deckId ? deckCards(deckId) : S.cards;
+  if (!pool.length && !items) { toast('No cards yet. Add a few first ✏️'); return false; }
+  const endless = size === Infinity && !items;
+  const queue = items ? [...items] : buildQueue(pool, endless ? 12 : size);
+  if (items) size = queue.filter(x => !x.intro).length;
   T = {
     deckId, size, mode, kind, label, endless, pool, queue, i: 0,
     answered: 0, correct: 0, combo: 0, bestCombo: 0, xp: 0, newCount: 0, masteredNow: 0,
-    requeued: {}, seen: [], lastActive: Date.now(), studyMs: 0, timer: null, locked: false,
+    requeued: {}, seen: [], lastActive: Date.now(), studyMs: 0, timer: null, locked: false, onDone,
   };
   if (deckId) { S.lastDeckId = deckId; save(); }
   document.body.classList.add('in-session');
@@ -72,6 +92,7 @@ export function startSession({ deckId = null, size = 5, mode = 'mix', kind = 'sh
   </div>`;
   root.hidden = false;
   root.querySelector('[data-quit]').onclick = () => finish(true);
+  bindSpeak(root);
   bubble(T.label || pickFresh('start', ['Let’s gooo.', 'One card at a time.', 'Tiny steps. Big brain.', 'Warming up the neurons…']));
   renderQ();
   return true;
@@ -92,11 +113,43 @@ function pickInteraction(card) {
   const m = T.mode;
   if (m === 'recall') return 'recall';
   if (m === 'swipe') return 'swipe';
-  const opts = mcOptions(card);
-  if (m === 'mc' || m === 'speed') return opts ? { type: 'mc', opts } : 'recall';
-  const p = getProg(card.id);
-  if (!p || p.step < 2) return opts ? { type: 'mc', opts } : 'recall';
+  const p = getProg(card.id), step = p ? p.step : 0;
+  // Vocab: recognise it first (word → meaning), then produce it (meaning → word), then pure recall like Anki.
+  const reverse = !!card.lang && (m === 'mix' ? step === 1 || (step === 0 && p && p.reviews >= 2) : Math.random() < 0.5);
+  const opts = mcOptions(card, reverse);
+  if (m === 'mc' || m === 'speed') return opts ? { type: 'mc', opts, reverse } : 'recall';
+  if (step < 2) return opts ? { type: 'mc', opts, reverse } : 'recall';
   return 'recall';
+}
+
+function bindSpeak(root) {
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-speak]'); if (!b) return;
+    e.stopPropagation(); speak(b.dataset.speak, b.dataset.lang, true);
+    b.classList.remove('ping'); void b.offsetWidth; b.classList.add('ping');
+  }, true);
+}
+
+function renderIntro(card) {
+  T.card = null; T.locked = false; T.intro = true;
+  updateTop();
+  const stage = $('#overlay .stage'), answers = $('#overlay .answers');
+  const lang = card.lang ? ` lang="${card.lang.slice(0, 2)}"` : '';
+  stage.innerHTML = `<div class="intro-card enter">
+    <div class="eyebrow">${card.knowledge ? 'New fact' : 'New word'}</div>
+    <div class="intro-emoji">${card.emoji || '✨'}</div>
+    ${card.knowledge ? `<div class="intro-q">${esc(card.front)}</div><div class="intro-word fact">${esc(card.back)}</div>` : `<div class="intro-word"${lang}>${esc(card.front)}</div>`}
+    ${card.reading ? `<div class="intro-read">${esc(card.reading)}</div>` : ''}
+    ${speakBtn(card).replace('class="speak"', 'class="speak big"')}
+    ${card.knowledge ? '' : `<div class="intro-trans">${esc(card.back)}</div>`}
+    ${card.funny ? `<div class="intro-funny">🧠 ${esc(card.funny)}</div>` : ''}
+  </div>`;
+  answers.innerHTML = `<button class="btn primary wide big" data-gotit>Got it <kbd>↵</kbd></button>`;
+  bubble(card.knowledge ? pickFresh('introk', ['Brain reboot in progress…', 'Fun fact unlocked. Quiz comes in a sec.', 'Read it once. That’s it. No pressure.', 'Restoring deleted knowledge…'])
+    : pickFresh('intro', ['New word. Just look at it, no test yet.', 'Fresh vocab incoming.', 'Say it out loud once. Feels weird, works great.', 'Just vibe with this one for a sec.']));
+  setMascot('excited');
+  if (card.lang) setTimeout(() => speak(card.front, card.lang), 250);
+  answers.querySelector('[data-gotit]').onclick = () => { sfx('tap'); T.intro = false; T.i++; renderQ(); };
 }
 
 function renderQ() {
@@ -108,6 +161,8 @@ function renderQ() {
       T.queue.push(...more);
     } else return finish();
   }
+  if (T.queue[T.i].intro) return renderIntro(T.queue[T.i].intro);
+  T.intro = false;
   const card = T.queue[T.i];
   T.card = card; T.started = Date.now();
   updateTop();
@@ -116,10 +171,13 @@ function renderQ() {
   const deck = getDeck(card.deckId);
   const tag = `<div class="card-tag">${deck ? deck.icon + ' ' + esc(deck.name) : ''}${!getProg(card.id)?.reviews ? ' · <span class="new-pill">NEW</span>' : ''}</div>`;
 
+  T.right = it.reverse ? card.front : card.back;
   if (it.type === 'mc') {
-    stage.innerHTML = `<div class="qcard enter">${tag}${cardFace(card)}</div>`;
-    answers.innerHTML = `<div class="mc">${it.opts.map((o, k) => `<button class="opt" data-o="${esc(o)}" style="--d:${k * 40}ms"><span class="k">${k + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>${speedBar()}`;
-    answers.querySelectorAll('.opt').forEach(b => b.onclick = () => chooseMC(b, b.dataset.o === card.back));
+    stage.innerHTML = `<div class="qcard enter">${tag}${cardFace(card, { reverse: it.reverse })}</div>`;
+    const ol = it.reverse && card.lang ? ` lang="${card.lang.slice(0, 2)}"` : '';
+    answers.innerHTML = `<div class="mc ${it.reverse && card.lang ? 'words' : ''}">${it.opts.map((o, k) => `<button class="opt" data-o="${esc(o)}" style="--d:${k * 40}ms"><span class="k">${k + 1}</span><span${ol}>${esc(o)}</span></button>`).join('')}</div>${speedBar()}`;
+    answers.querySelectorAll('.opt').forEach(b => b.onclick = () => chooseMC(b, b.dataset.o === T.right));
+    if (!it.reverse && card.lang) setTimeout(() => speak(card.front, card.lang), 200);
   } else if (it === 'swipe') {
     stage.innerHTML = `<div class="flip swipe enter" tabindex="0" aria-label="Flashcard. Tap to flip, swipe right if you knew it, left if you forgot.">
       <div class="swipe-tint l">FORGOT</div><div class="swipe-tint r">KNEW IT</div>
@@ -142,10 +200,10 @@ function renderQ() {
       answers.querySelectorAll('[data-g]').forEach(b => b.onclick = () => selfGrade(b.dataset.g, b));
     };
     answers.querySelector('[data-reveal]').onclick = reveal;
-    stage.querySelector('.flip').onclick = e => { if (!e.target.closest('[data-hint]')) reveal(); };
+    stage.querySelector('.flip').onclick = e => { if (!e.target.closest('[data-hint],[data-speak]')) reveal(); };
     T.reveal = reveal;
   }
-  stage.querySelector('[data-hint]')?.addEventListener('click', e => { e.stopPropagation(); e.currentTarget.outerHTML = `<div class="hint-btn open">${esc(card.hint)}</div>`; });
+  stage.querySelector('[data-hint]')?.addEventListener('click', e => { e.stopPropagation(); e.currentTarget.outerHTML = `<div class="hint-btn open">${esc(card.reading || card.hint)}</div>`; });
   if (T.mode === 'speed') startTimer(it);
 }
 
@@ -159,7 +217,7 @@ function startTimer(it) {
   T.timer = setTimeout(() => {
     if (T.locked) return;
     if (it.type === 'mc') {
-      const right = [...document.querySelectorAll('#overlay .opt')].find(b => b.dataset.o === T.card.back);
+      const right = [...document.querySelectorAll('#overlay .opt')].find(b => b.dataset.o === T.right);
       chooseMC(null, false, true, right);
     } else { T.reveal?.(); }
   }, secs * 1000);
@@ -168,7 +226,7 @@ function startTimer(it) {
 function chooseMC(btn, correct, timedOut = false, rightBtn) {
   if (T.locked) return; T.locked = true; clearTimeout(T.timer);
   const all = [...document.querySelectorAll('#overlay .opt')];
-  const right = rightBtn || all.find(b => b.dataset.o === T.card.back);
+  const right = rightBtn || all.find(b => b.dataset.o === T.right);
   all.forEach(b => b.disabled = true);
   right?.classList.add('right');
   if (btn && !correct) btn.classList.add('wrong');
@@ -229,15 +287,16 @@ function resolve(g, correct, el, { timedOut, fast }) {
     if (info.recovered) bubble(pickFresh('rec', ['Forgotten → remembered. That’s how it works.', 'The file has been reinstalled.', 'Comeback complete.']), 'good');
   } else {
     sfx('wrong'); haptic([30, 40, 30]); setMascot('confused'); shake($('#overlay .stage'));
-    bubble(timedOut ? '⏰ Time’s up — no stress.' : feedbackLine(false), 'bad');
+    bubble(timedOut ? '⏰ Time’s up. No stress.' : feedbackLine(false), 'bad');
   }
   updateTop();
 
+  if (card.lang) setTimeout(() => speak(card.front, card.lang), correct ? 150 : 400);
   // Explanation panel + next.
   const answers = $('#overlay .answers');
   const hasExtra = card.funny || (!correct) || card.example;
   const panel = `<div class="explain ${correct ? 'ok' : 'no'}">
-      ${!correct ? `<div class="ex-ans"><span class="muted">Correct answer</span><b>${esc(card.back)}</b></div>` : ''}
+      ${!correct ? `<div class="ex-ans"><span class="muted">Correct answer</span><b>${card.lang ? `${esc(card.front)} = ${esc(card.back)}` : esc(card.back)}</b>${card.reading ? `<span class="muted">${esc(card.reading)}</span>` : ''}</div>` : card.reading ? `<div class="ex-ok"><b>${esc(card.front)}</b> <span class="muted">${esc(card.reading)}</span> = ${esc(card.back)}</div>` : ''}
       ${card.funny ? `<div class="ex-funny">🧠 ${esc(card.funny)}</div>` : ''}
       ${card.example && T.mode !== 'recall' && !$('#overlay .flip.flipped') ? `<div class="ex-ex"><b>Example:</b> ${esc(card.example)}</div>` : ''}
       ${back ? `<div class="ex-back">${icon('shuffle')} ${back} No XP lost.</div>` : ''}
@@ -253,7 +312,7 @@ function resolve(g, correct, el, { timedOut, fast }) {
   const nextBtn = answers.querySelector('[data-next]');
   nextBtn.onclick = next;
   // Correct + nothing extra to read → auto-advance for a fast loop.
-  if (correct && !card.funny && !(card.example && isMC)) T.timer = setTimeout(next, motionOK() ? 1100 : 1400);
+  if (correct && !card.funny && !card.reading && !(card.example && isMC)) T.timer = setTimeout(next, motionOK() ? 1100 : 1400);
   else nextBtn.focus({ preventScroll: true });
 }
 
@@ -289,6 +348,7 @@ function bindSwipe(el) {
 document.addEventListener('keydown', e => {
   if (!T || $('#overlay').hidden || document.querySelector('.sheet-wrap') || e.target.matches('input,textarea,select')) return;
   if (T.boss) return bossKeys(e);
+  if (e.key === 'Enter' && document.querySelector('#overlay [data-gotit]')) { e.preventDefault(); document.querySelector('#overlay [data-gotit]').click(); return; }
   const opts = [...document.querySelectorAll('#overlay .opt')];
   if (/^[1-4]$/.test(e.key) && opts.length && !T.locked) { opts[+e.key - 1]?.click(); return; }
   const g = document.querySelectorAll('#overlay [data-g]');
@@ -304,6 +364,8 @@ function finish(early = false) {
   if (T.answered === 0) { closeOverlay(); return; }
   T.studyMs += Math.min(Date.now() - T.lastActive, 60000);
   S.stats.studyMs += T.studyMs; S.stats.sessions++;
+  const tk = new Date().toDateString(); S.stats.msDays = { [tk]: ((S.stats.msDays || {})[tk] || 0) + T.studyMs };
+  const tired = S.stats.msDays[tk] > 12 * 60000;
   if (T.kind === 'tiny') S.stats.tinySessions++;
   if (T.mode === 'speed') S.stats.speedSessions++;
   const bonus = sessionBonus(T.answered);
@@ -314,12 +376,16 @@ function finish(early = false) {
   const lines = SESSION_LINES[T.kind === 'tiny' ? 'tiny' : secs > 240 ? 'long' : 'short'];
   let line = pickFresh('end' + T.kind, lines);
   if (T.kind === 'tiny') line = `That was ${secs} seconds of learning. Your future self appreciates it.`;
+  if (T.kind === 'lesson') line = `${T.newCount || 'New'} words just moved into your brain. They’ll come back right before you’d forget them.`;
+  if (T.kind === 'practice') line = 'Practice done. These words are getting sticky.';
+  const pathDone = T.onDone ? T.onDone({ answered: T.answered, correct: T.correct, early }) : false;
   const acc = Math.round(T.correct / T.answered * 100);
   $('#overlay').innerHTML = `<div class="sess done">
     <div class="done-hero">
       <div class="mascot-xl">${mascot('celebrating', 'bounce-in')}</div>
-      <h1 class="done-title">${early && T.answered < 3 ? 'Every card counts.' : 'Session complete!'}</h1>
+      <h1 class="done-title">${T.kind === 'lesson' ? (pathDone ? 'Lesson complete!' : 'Nice start!') : early && T.answered < 3 ? 'Every card counts.' : 'Session complete!'}</h1>
       <p class="done-line">${esc(line)}</p>
+      ${tired ? '<p class="break-line">☕ 12+ minutes today. Your brain files stuff away while you rest, so a break right now literally helps you remember.</p>' : ''}
     </div>
     <div class="done-stats">
       <div class="ds"><b>${T.answered}</b><span>cards</span></div>
@@ -330,8 +396,8 @@ function finish(early = false) {
     ${T.newCount || T.masteredNow ? `<p class="muted center">${T.newCount ? `${T.newCount} new card${T.newCount > 1 ? 's' : ''} learned. ` : ''}${T.masteredNow ? `⭐ ${T.masteredNow} mastered.` : ''}</p>` : ''}
     ${bonus ? `<p class="center bonus-line">+${bonus} XP session bonus</p>` : ''}
     <div class="done-actions">
-      <button class="btn primary wide big" data-again>${icon('play')} One more round</button>
-      <button class="btn ghost wide" data-home>Done for now</button>
+      ${T.onDone ? `<button class="btn primary wide big" data-home>Continue</button>` : `<button class="btn primary wide big" data-again>${icon('play')} One more round</button>
+      <button class="btn ghost wide" data-home>Done for now</button>`}
     </div>
   </div>`;
   sfx('win');
@@ -339,7 +405,7 @@ function finish(early = false) {
   const params = { deckId: T.deckId, size: T.size, mode: T.mode, kind: T.kind };
   const rewards = takeRewards();
   setTimeout(() => showRewards(rewards), 650);
-  $('#overlay [data-again]').onclick = () => startSession(params);
+  $('#overlay [data-again]')?.addEventListener('click', () => startSession(params));
   $('#overlay [data-home]').onclick = () => closeOverlay();
 }
 
@@ -371,11 +437,11 @@ function bossPick(cards, diff) {
   return shuffle(picked);
 }
 
-export function startBoss(deckId, diff = 'normal') {
+export function startBoss(deckId, diff = 'normal', onDone = null) {
   const deck = getDeck(deckId), cards = deckCards(deckId);
   if (!deck || cards.length < 4) { toast('A boss needs at least 4 cards in the deck.'); return; }
   const sub = SUBJECTS[deck.subject] || SUBJECTS.other;
-  T = { boss: true, deckId, deck, diff, sub, queue: bossPick(cards, diff), i: 0, bossHP: HITS_TO_WIN, hp: PLAYER_HP, xp: 0, correct: 0, answered: 0, lastActive: Date.now(), studyMs: 0, locked: false };
+  T = { boss: true, onDone, deckId, deck, diff, sub, queue: bossPick(cards, diff), i: 0, bossHP: HITS_TO_WIN, hp: PLAYER_HP, xp: 0, correct: 0, answered: 0, lastActive: Date.now(), studyMs: 0, locked: false };
   S.lastDeckId = deckId; save();
   document.body.classList.add('in-session');
   const root = $('#overlay');
@@ -392,6 +458,7 @@ export function startBoss(deckId, diff = 'normal') {
   </div>`;
   root.hidden = false;
   root.querySelector('[data-quit]').onclick = () => bossEnd(false, true);
+  bindSpeak(root);
   bossQ();
 }
 
@@ -411,7 +478,8 @@ function bossQ() {
   const opts = mcOptions(card);
   const stage = $('#overlay .stage'), answers = $('#overlay .answers');
   stage.innerHTML = `<div class="qcard enter small">${cardFace(card)}</div>`;
-  stage.querySelector('[data-hint]')?.addEventListener('click', e => { e.currentTarget.outerHTML = `<div class="hint-btn open">${esc(card.hint)}</div>`; });
+  T.right = card.back;
+  stage.querySelector('[data-hint]')?.addEventListener('click', e => { e.currentTarget.outerHTML = `<div class="hint-btn open">${esc(card.reading || card.hint)}</div>`; });
   if (opts) {
     answers.innerHTML = `<div class="mc">${opts.map((o, k) => `<button class="opt" data-o="${esc(o)}" style="--d:${k * 40}ms"><span class="k">${k + 1}</span><span>${esc(o)}</span></button>`).join('')}</div>`;
     answers.querySelectorAll('.opt').forEach(b => b.onclick = () => {
@@ -425,7 +493,7 @@ function bossQ() {
     answers.innerHTML = `<button class="btn primary wide big" data-reveal>Reveal answer <kbd>space</kbd></button>`;
     answers.querySelector('[data-reveal]').onclick = () => {
       stage.querySelector('.qcard').insertAdjacentHTML('beforeend', `<div class="boss-reveal">${cardFace(card, { side: 'back' })}</div>`);
-      answers.innerHTML = `<p class="muted center small-note">Be honest — the boss can tell.</p><div class="row gap"><button class="btn grade again grow" data-g="0">😵 I forgot</button><button class="btn grade good grow" data-g="1">😎 I knew it</button></div>`;
+      answers.innerHTML = `<p class="muted center small-note">Be honest. The boss can tell.</p><div class="row gap"><button class="btn grade again grow" data-g="0">😵 I forgot</button><button class="btn grade good grow" data-g="1">😎 I knew it</button></div>`;
       answers.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { if (T.locked) return; T.locked = true; bossResolve(b.dataset.g === '1', b); });
     };
   }
@@ -490,6 +558,7 @@ function bossEnd(won, fled = false) {
     T.deck.bossDay = { [dayKeyStr]: true };
     addXP(reward); T.xp += reward;
   }
+  T.onDone?.(won);
   checkAll(); save();
   const sub = T.sub;
   $('#overlay').innerHTML = `<div class="sess done boss-end ${won ? 'won' : 'lost'}" style="--bc:${sub.color}">
@@ -497,7 +566,7 @@ function bossEnd(won, fled = false) {
       <div class="boss-final">${bossSVG(T.deck.subject, won ? 'defeated' : 'idle')}</div>
       <div class="eyebrow">${won ? 'Victory' : fled ? 'Retreat' : 'Defeat'}</div>
       <h1 class="done-title">${won ? `${esc(sub.boss)} has fallen!` : `${esc(sub.boss)} survives… for now.`}</h1>
-      <p class="done-line">${won ? 'Your neurons formed a union and won.' : 'No progress lost. Every answer still trained your memory — come back stronger.'}</p>
+      <p class="done-line">${won ? 'Your neurons formed a union and won.' : 'No progress lost. Every answer still trained your memory. Come back stronger.'}</p>
     </div>
     <div class="done-stats">
       <div class="ds"><b>${T.correct}/${T.answered}</b><span>hits</span></div>
@@ -513,7 +582,8 @@ function bossEnd(won, fled = false) {
   const { deckId, diff } = T;
   const rewards = takeRewards();
   setTimeout(() => showRewards(rewards), 700);
-  $('#overlay [data-retry]').onclick = () => startBoss(deckId, diff);
+  const od = T.onDone;
+  $('#overlay [data-retry]').onclick = () => startBoss(deckId, diff, od);
   $('#overlay [data-train]')?.addEventListener('click', () => startSession({ deckId, size: 10, mode: 'mix', kind: 'short' }));
   $('#overlay [data-home]').onclick = () => closeOverlay();
 }
