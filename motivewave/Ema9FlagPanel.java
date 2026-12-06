@@ -8,18 +8,21 @@ import com.motivewave.platform.sdk.study.StudyHeader;
 
 /**
  * Eigenes Panel unter dem Chart (wie Volumen): ein Balken pro Kerze.
- *  - Setup-Kerze: Balkenhoehe = Score 0-100 (gruen = TAKE, grau = SKIP)
- *  - keine Setup-Kerze: kleiner Balken, Farbe = Body ueber (gruen) / unter (rot) / an (grau) der EMA9
+ * Ersatz fuer den Delta Flip: du erkennst die Flag, das Panel sagt pro Kerze, ob sie triggert.
+ *  - jede Kerze: Score 0-100 (Pole, Pullback-Tiefe, Docht an EMA9, Platz, Absorption, EMA-Steigung)
+ *  - hell = Trigger (>= 70), gedimmt = kein Trigger; gruen = Long-Seite, rot = Short-Seite, 0 = Body an der EMA9
+ *  - Entry wie getestet: Stop 1 Tick ueber dem Hoch (long) / unter dem Tief (short) der Trigger-Kerze
  *  - gestrichelte Linie = TAKE-Schwelle
  */
 @StudyHeader(
     namespace = "com.custom.ema9flag",
     id = "EMA9_FLAG_PANEL",
-    name = "EMA9 Flag Score (Panel)",
-    label = "EMA9 Flag Score",
-    desc = "Ein Balken pro Kerze: Score der EMA9-Bounce-Flag (Hoehe) bzw. kleiner Balken ohne Setup.",
+    name = "EMA9 Candle Score (Panel)",
+    label = "EMA9 Candle Score",
+    desc = "Trigger pro Kerze statt Delta Flip: Score 0-100, ab 70 = Trigger fuer deinen EMA9-Bounce-Flag-Entry.",
     menu = "Custom",
     overlay = false,
+    signals = true,
     requiresVolume = true,
     requiresBarUpdates = true)
 public class Ema9FlagPanel extends Ema9FlagQuality
@@ -35,7 +38,8 @@ public class Ema9FlagPanel extends Ema9FlagQuality
     var sd = getSettingsDescriptor();
     var g = sd.addTab("Panel").addGroup("Balken");
     g.addRow(new BarDescriptor(BAR, "Balken", defaults.getBarColor(), true, true));
-    g.addRow(new GuideDescriptor(GUIDE, "TAKE-Linie", 60, 0, 100, 1, true));
+    g.addRow(new com.motivewave.platform.sdk.common.desc.IntegerDescriptor("trigThr", "Trigger-Schwelle (statt Delta Flip)", 70, 1, 100, 1));
+    g.addRow(new GuideDescriptor(GUIDE, "Trigger-Linie", 70, 0, 100, 1, true));
     g.addRow(new BooleanDescriptor("panelSigned", "Short-Setups nach unten zeichnen", false));
     var rd = getRuntimeDescriptor().getDefaultPlot();
     rd.declareBars(Values.SCORE, BAR);

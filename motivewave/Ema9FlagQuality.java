@@ -76,7 +76,7 @@ public class Ema9FlagQuality extends Study
       SL_PTS = "slPts", TP_PTS = "tpPts", LEVEL_BARS = "levelBars",
       USE_WINDOW = "useWindow", WIN_FROM = "winFrom", WIN_TO = "winTo", TZ = "tz",
       EMA_LEN = "emaLen", ATR_LEN = "atrLen", MAX_PB = "maxPb", LOOK = "look", POLE_MIN = "poleMin10",
-      GOOD = "good", BAD = "bad", TXT = "txt", ENTRY_C = "entryC", SL_C = "slC", TP_C = "tpC", FONT = "font", SHOW_STATS = "showStats", SHOW_SCORE = "showScore", FILL_ZONES = "fillZones", MARK_SIZE = "markSize", CANDLE_SIGN = "candleSign", SIGN_OUTSIDE = "signOutside", PANEL_SIGNED = "panelSigned";
+      GOOD = "good", BAD = "bad", TXT = "txt", ENTRY_C = "entryC", SL_C = "slC", TP_C = "tpC", FONT = "font", SHOW_STATS = "showStats", SHOW_SCORE = "showScore", FILL_ZONES = "fillZones", MARK_SIZE = "markSize", CANDLE_SIGN = "candleSign", SIGN_OUTSIDE = "signOutside", PANEL_SIGNED = "panelSigned", TRIG_THR = "trigThr";
   private static final String SIGN_OFF = "off", SIGN_CANDLE = "candle";
 
   // Tick-Daten (Delta je Kerze, key = Startzeit)
@@ -276,28 +276,83 @@ public class Ema9FlagQuality extends Study
     }
   }
 
-  /** Panel: ein Balken pro Kerze. Hoehe = Score bei Setup, sonst kleiner Balken in EMA-Seitenfarbe. */
+  /**
+   * Score fuer JEDE Kerze (0-100): wie nah ist die Kerze an einem guten EMA9-Bounce-Flag-Entry in ihre Richtung
+   * (Body ueber EMA = long, unter EMA = short). Nur ein komplett gueltiges Setup kann die TAKE-Schwelle erreichen;
+   * alles andere wird bei Schwelle-1 gedeckelt.  return {score, dir}
+   */
+  double[] candleScore(DataSeries s, int i, int cap)
+  {
+    int d = side(s, i);
+    if (d == 0) return new double[] { 0, 0 };
+    Result r = evaluate(s, i, d);
+    if (r != null) return new double[] { r.q, d };
+    var set = getSettings();
+    int maxPb = set.getInteger(MAX_PB, 6), look = set.getInteger(LOOK, 12), atrLen = set.getInteger(ATR_LEN, 20);
+    if (i < look * 2 + maxPb + 2 || i < atrLen + 6) return new double[] { 0, d };
+    double sumR = 0;
+    for (int j = i - atrLen; j < i; j++) sumR += s.getHigh(j) - s.getLow(j);
+    double atr = sumR / atrLen;
+    if (atr <= 0) return new double[] { 0, d };
+    double slope = d * (s.getDouble(i, Values.EMA, 0) - s.getDouble(i - 5, Values.EMA, 0)) / atr;
+    double fCalm = lin(-slope, -1.5, -0.3);
+    double best = 0;
+    for (int k = 1; k <= maxPb; k++) {
+      int ps = i - k + 1;
+      boolean bodiesOk = true;
+      for (int j = ps; j <= i; j++) if (bodyLo(s, j, d) <= E(s, j, d)) { bodiesOk = false; break; }
+      if (!bodiesOk) break;
+      int ws = ps - look;
+      int ie = ws; double top = X(s, ws, d);
+      for (int j = ws + 1; j < ps; j++) if (X(s, j, d) > top) { top = X(s, j, d); ie = j; }
+      double pbMax = -Double.MAX_VALUE, pbl = Double.MAX_VALUE, near = Double.MAX_VALUE; int ti = i;
+      for (int j = ps; j <= i; j++) {
+        pbMax = Math.max(pbMax, X(s, j, d));
+        pbl = Math.min(pbl, Y(s, j, d));
+        double diff = Y(s, j, d) - E(s, j, d);
+        if (diff < near) { near = diff; ti = j; }
+      }
+      int from = Math.max(0, ie - look);
+      double bot = Y(s, from, d);
+      for (int j = from + 1; j <= ie; j++) bot = Math.min(bot, Y(s, j, d));
+      double pole = top - bot, ret = (top - pbl) / Math.max(pole, 1e-9);
+      boolean under = pbMax < top;
+      double fPole = lin(pole / atr, 0.5, 2.0);
+      double fRet = under && ret >= 0.15 && ret <= 0.618 ? 0.3 + 0.7 * lin(ret, 0.25, 0.55) : under ? 0.15 : 0;
+      double dist = near / atr;   // <=0 = Docht an/durch EMA
+      double fTouch = dist <= 0 ? 0.5 + 0.5 * lin(-dist, 0, 0.25) : 0.5 * lin(-dist, -0.6, 0);
+      double fRoom = under ? lin((top - X(s, i, d)) / atr, 0.3, 1.5) : 0;
+      double fAbs = 0.5;
+      long[] st = stats.get(s.getStartTime(ti));
+      if (st != null && st[0] > 0) {
+        long delta; synchronized (st) { delta = st[1]; }
+        fAbs = (d * delta < 0 && d * (s.getClose(ti) - s.getOpen(ti)) >= 0) ? 1 : 0;
+      }
+      double sc = 100 * (fPole + fRet + fTouch + fRoom + fAbs + fCalm) / 6;
+      best = Math.max(best, sc);
+    }
+    return new double[] { Math.min(best, cap), d };
+  }
+
+  /** Panel: ein Balken pro Kerze, Hoehe = Kerzen-Score. */
   private void panelValue(DataSeries s, int i, int thr)
   {
     var set = getSettings();
     Color good = set.getColor(GOOD, new Color(38, 166, 154)), bad = set.getColor(BAD, new Color(110, 116, 130)),
         red = set.getColor(SL_C, new Color(200, 80, 80));
-    boolean inWin = inWindow(s.getEndTime(i));
-    int sd = side(s, i);
-    Result r = null;
-    if (inWin) {
-      r = sd != 0 ? evaluate(s, i, sd) : null;
-      if (r == null && sd != 0) { Result o = evaluate(s, i, -sd); if (o != null) { r = o; sd = -sd; } }
-    }
-    double v; Color c;
-    if (r != null) { v = Math.max(4, r.q); c = r.q >= thr ? good : bad; }
-    else {
-      v = 6;
-      Color base = sd > 0 ? good : sd < 0 ? red : bad;
-      c = new Color(base.getRed(), base.getGreen(), base.getBlue(), inWin ? 90 : 35);
-    }
-    s.setDouble(i, Values.SCORE, sd < 0 && r != null && set.getBoolean(PANEL_SIGNED, false) ? -v : v);
+    boolean inWin = inWindow(s.getEndTime(i)) || !set.getBoolean(USE_WINDOW, true);
+    int trig = set.getInteger(TRIG_THR, 70);
+    double[] cs = candleScore(s, i, 100);
+    double v = cs[0]; int d = (int) cs[1];
+    Color base = d > 0 ? good : d < 0 ? red : bad;
+    int alpha = v >= trig ? 240 : 85;
+    if (!inWin) alpha = 30;
+    Color c = new Color(base.getRed(), base.getGreen(), base.getBlue(), alpha);
+    s.setDouble(i, Values.SCORE, d < 0 && set.getBoolean(PANEL_SIGNED, false) ? -v : v);
     s.setBarColor(i, Values.SCORE, c);
+    if (inWin && v >= trig && i >= s.size() - 2 && lastCtx != null)
+      lastCtx.signal(i, d > 0 ? Signals.LONG_TAKE : Signals.SHORT_TAKE,
+          (d > 0 ? "EMA9 Long-Trigger " : "EMA9 Short-Trigger ") + Math.round(v), s.getClose(i));
   }
 
   static final class Result
