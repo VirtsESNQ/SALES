@@ -21,9 +21,11 @@ import com.motivewave.platform.sdk.common.Defaults;
 import com.motivewave.platform.sdk.common.DrawContext;
 import com.motivewave.platform.sdk.common.FontInfo;
 import com.motivewave.platform.sdk.common.Instrument;
+import com.motivewave.platform.sdk.common.NVP;
 import com.motivewave.platform.sdk.common.Tick;
 import com.motivewave.platform.sdk.common.desc.BooleanDescriptor;
 import com.motivewave.platform.sdk.common.desc.ColorDescriptor;
+import com.motivewave.platform.sdk.common.desc.DiscreteDescriptor;
 import com.motivewave.platform.sdk.common.desc.DoubleDescriptor;
 import com.motivewave.platform.sdk.common.desc.FontDescriptor;
 import com.motivewave.platform.sdk.common.desc.IntegerDescriptor;
@@ -64,14 +66,18 @@ import com.motivewave.platform.sdk.study.StudyHeader;
     requiresBarUpdates = true)
 public class Ema9FlagQuality extends Study
 {
-  enum Values { EMA }
+  /** true = eigenes Panel (Unterklasse Ema9FlagPanel) */
+  protected boolean panel() { return false; }
+
+  enum Values { EMA, SCORE }
   enum Signals { LONG_TAKE, SHORT_TAKE }
 
   private static final String THRESHOLD = "thr", SHOW_SKIP = "showSkip", SHOW_LEVELS = "showLevels",
       SL_PTS = "slPts", TP_PTS = "tpPts", LEVEL_BARS = "levelBars",
       USE_WINDOW = "useWindow", WIN_FROM = "winFrom", WIN_TO = "winTo", TZ = "tz",
       EMA_LEN = "emaLen", ATR_LEN = "atrLen", MAX_PB = "maxPb", LOOK = "look", POLE_MIN = "poleMin10",
-      GOOD = "good", BAD = "bad", TXT = "txt", ENTRY_C = "entryC", SL_C = "slC", TP_C = "tpC", FONT = "font", SHOW_STATS = "showStats", SHOW_SCORE = "showScore", FILL_ZONES = "fillZones", MARK_SIZE = "markSize";
+      GOOD = "good", BAD = "bad", TXT = "txt", ENTRY_C = "entryC", SL_C = "slC", TP_C = "tpC", FONT = "font", SHOW_STATS = "showStats", SHOW_SCORE = "showScore", FILL_ZONES = "fillZones", MARK_SIZE = "markSize", CANDLE_SIGN = "candleSign", SIGN_OUTSIDE = "signOutside", PANEL_SIGNED = "panelSigned";
+  private static final String SIGN_OFF = "off", SIGN_CANDLE = "candle";
 
   // Tick-Daten (Delta je Kerze, key = Startzeit)
   private final Map<Long, long[]> stats = new ConcurrentHashMap<>();   // {vol, delta}
@@ -121,6 +127,11 @@ public class Ema9FlagQuality extends Study
     g5.addRow(new FontDescriptor(FONT, "Schrift", defaults.getFont()));
     var g6 = t2.addGroup("Stil");
     g6.addRow(new IntegerDescriptor(MARK_SIZE, "Marker-Groesse", 5, 2, 20, 1));
+    List<NVP> sg = new java.util.ArrayList<>();
+    sg.add(new NVP("An jeder Kerze", SIGN_CANDLE));
+    sg.add(new NVP("Aus", SIGN_OFF));
+    g6.addRow(new DiscreteDescriptor(CANDLE_SIGN, "Zeichen an jeder Kerze (Chart)", SIGN_OFF, sg));
+    g6.addRow(new BooleanDescriptor(SIGN_OUTSIDE, "Zeichen auch ausserhalb Zeitfenster", false));
     g6.addRow(new BooleanDescriptor(SHOW_SCORE, "Score unter dem Marker", true));
     g6.addRow(new BooleanDescriptor(FILL_ZONES, "SL/TP-Zonen fuellen", false));
 
@@ -154,6 +165,7 @@ public class Ema9FlagQuality extends Study
     super.calculateValues(ctx);
     memo.clear();
     clearFigures();
+    if (panel()) return;
     if (labels == null) labels = new Labels();
     addFigure(labels);
   }
@@ -254,6 +266,7 @@ public class Ema9FlagQuality extends Study
     boolean complete = i < s.size() - 1 || s.isComplete(i);
     if (!complete) return;
     int thr = getSettings().getInteger(THRESHOLD, 60);
+    if (panel()) { panelValue(s, i, thr); return; }
     for (int d : new int[] { +1, -1 }) {
       Result r = evaluate(s, i, d);
       if (r != null && r.q >= thr && i >= s.size() - 2) {
@@ -261,6 +274,30 @@ public class Ema9FlagQuality extends Study
             (d > 0 ? "EMA9 Bull Flag TAKE " : "EMA9 Bear Flag TAKE ") + r.q, c);
       }
     }
+  }
+
+  /** Panel: ein Balken pro Kerze. Hoehe = Score bei Setup, sonst kleiner Balken in EMA-Seitenfarbe. */
+  private void panelValue(DataSeries s, int i, int thr)
+  {
+    var set = getSettings();
+    Color good = set.getColor(GOOD, new Color(38, 166, 154)), bad = set.getColor(BAD, new Color(110, 116, 130)),
+        red = set.getColor(SL_C, new Color(200, 80, 80));
+    boolean inWin = inWindow(s.getEndTime(i));
+    int sd = side(s, i);
+    Result r = null;
+    if (inWin) {
+      r = sd != 0 ? evaluate(s, i, sd) : null;
+      if (r == null && sd != 0) { Result o = evaluate(s, i, -sd); if (o != null) { r = o; sd = -sd; } }
+    }
+    double v; Color c;
+    if (r != null) { v = Math.max(4, r.q); c = r.q >= thr ? good : bad; }
+    else {
+      v = 6;
+      Color base = sd > 0 ? good : sd < 0 ? red : bad;
+      c = new Color(base.getRed(), base.getGreen(), base.getBlue(), inWin ? 90 : 35);
+    }
+    s.setDouble(i, Values.SCORE, sd < 0 && r != null && set.getBoolean(PANEL_SIGNED, false) ? -v : v);
+    s.setBarColor(i, Values.SCORE, c);
   }
 
   static final class Result
@@ -301,13 +338,17 @@ public class Ema9FlagQuality extends Study
   }
 
   /** Signalkerze s in Richtung d bewerten. null = kein gueltiges Setup. */
-  Result evaluate(DataSeries s, int si, int d)
+  Result evaluate(DataSeries s, int si, int d) { return evaluate(s, si, d, null); }
+
+  /** why[0] = Grund, warum kein Setup (weitester erreichter Pruefschritt). */
+  Result evaluate(DataSeries s, int si, int d, String[] why)
   {
+    int stage = 0;
     var set = getSettings();
     int maxPb = set.getInteger(MAX_PB, 6), look = set.getInteger(LOOK, 12), atrLen = set.getInteger(ATR_LEN, 20);
     double poleMin = set.getInteger(POLE_MIN, 20) / 10.0;
-    if (si < look * 2 + maxPb + 2 || si < atrLen + 6) return null;
-    if (!inWindow(s.getEndTime(si))) return null;
+    if (si < look * 2 + maxPb + 2 || si < atrLen + 6) { if (why != null) why[0] = "zu wenig Historie"; return null; }
+    if (!inWindow(s.getEndTime(si))) { if (why != null) why[0] = "ausserhalb Zeitfenster"; return null; }
 
     double sumR = 0;
     for (int j = si - atrLen; j < si; j++) sumR += s.getHigh(j) - s.getLow(j);
@@ -319,17 +360,20 @@ public class Ema9FlagQuality extends Study
       // kein Body an der EMA
       boolean bodiesOk = true;
       for (int j = ps; j <= si; j++) if (bodyLo(s, j, d) <= E(s, j, d)) { bodiesOk = false; break; }
-      if (!bodiesOk) break;
+      if (!bodiesOk) {
+        if (why != null && stage < 1) { stage = 1; why[0] = k == 1 ? "Body beruehrt die EMA9" : "Body im Pullback beruehrt die EMA9"; }
+        break;
+      }
       // mind. ein Docht beruehrt die EMA
       boolean touch = false;
       for (int j = ps; j <= si; j++) if (Y(s, j, d) <= E(s, j, d)) { touch = true; break; }
-      if (!touch) continue;
+      if (!touch) { if (why != null && stage < 2) { stage = 2; why[0] = "kein Docht an der EMA9 (kein Bounce)"; } continue; }
       int ws = ps - look;
       int ie = ws; double top = X(s, ws, d);
       for (int j = ws + 1; j < ps; j++) if (X(s, j, d) > top) { top = X(s, j, d); ie = j; }
       double pbMax = -Double.MAX_VALUE;
       for (int j = ps; j <= si; j++) pbMax = Math.max(pbMax, X(s, j, d));
-      if (pbMax >= top) continue;
+      if (pbMax >= top) { if (why != null && stage < 3) { stage = 3; why[0] = "neues Hoch/Tief statt Pullback"; } continue; }
       int from = Math.max(0, ie - look);
       double bot = Y(s, from, d);
       for (int j = from + 1; j <= ie; j++) bot = Math.min(bot, Y(s, j, d));
@@ -337,7 +381,14 @@ public class Ema9FlagQuality extends Study
       double pbl = Double.MAX_VALUE;
       for (int j = ps; j <= si; j++) pbl = Math.min(pbl, Y(s, j, d));
       double ret = (top - pbl) / Math.max(pole, 1e-9);
-      if (pole < poleMin * atr || ret > 0.618 || ret < 0.15) continue;
+      if (pole < poleMin * atr || ret > 0.618 || ret < 0.15) {
+        if (why != null && stage < 4) {
+          stage = 4;
+          why[0] = pole < poleMin * atr ? "keine Flagge: Pole zu klein (" + String.format("%.1f", pole / atr) + " ATR)"
+              : ret > 0.618 ? "Pullback zu tief (" + Math.round(ret * 100) + "%)" : "Pullback zu flach (" + Math.round(ret * 100) + "%)";
+        }
+        continue;
+      }
 
       // ---- Setup gueltig -> Faktoren
       Result r = new Result();
@@ -373,7 +424,26 @@ public class Ema9FlagQuality extends Study
       r.top = d * top;
       return r;
     }
+    if (why != null && why[0] == null) why[0] = "kein Setup";
     return null;
+  }
+
+  /** Seite einer Kerze: +1 Body ueber EMA, -1 Body unter EMA, 0 Body an der EMA */
+  private int side(DataSeries s, int i)
+  {
+    double e = s.getDouble(i, Values.EMA, s.getClose(i));
+    double lo = Math.min(s.getOpen(i), s.getClose(i)), hi = Math.max(s.getOpen(i), s.getClose(i));
+    return lo > e ? 1 : hi < e ? -1 : 0;
+  }
+
+  private String reasonText(DataSeries s, int i)
+  {
+    int sd = side(s, i);
+    if (sd == 0) return "Kein Setup: Body beruehrt die EMA9";
+    String[] why = new String[1];
+    Result r = evaluate(s, i, sd, why);
+    if (r != null) return explain(s, i, sd);
+    return "Kein Setup (" + (sd > 0 ? "Long" : "Short") + "-Seite): " + why[0];
   }
 
   private String explain(DataSeries s, int i, int d)
@@ -489,9 +559,14 @@ public class Ema9FlagQuality extends Study
       DataContext dc = lastCtx;
       if (dc == null) return null;
       for (Object[] h : hits)
-        if (((Rectangle) h[0]).contains(x, y)) return explain(dc.getDataSeries(), (Integer) h[1], (Integer) h[2]);
+        if (((Rectangle) h[0]).contains(x, y)) {
+          int hd = (Integer) h[2];
+          return hd == 0 ? reasonText(dc.getDataSeries(), (Integer) h[1]) : explain(dc.getDataSeries(), (Integer) h[1], hd);
+        }
       return null;
     }
+
+    private Rectangle grow(Rectangle r) { r.grow(3, 3); return r; }
 
     private Color a(Color c, int alpha) { return new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha); }
 
@@ -526,8 +601,10 @@ public class Ema9FlagQuality extends Study
       BasicStroke thin = new BasicStroke(1f), dash = new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[] { 4f, 3f }, 0f);
 
       int wins = 0, losses = 0; double pts = 0;
+      Map<Integer, Trade> sigTrades = new java.util.HashMap<>();
       for (int d : new int[] { +1, -1 }) {
         for (Trade t : simulate(s, d, 0)) {
+          sigTrades.merge(t.si, t, (o1, o2) -> o2.take && !o1.take ? o2 : o1);
           if (t.take && t.status >= WIN) { if (t.pts > 0) wins++; else losses++; pts += t.pts; }
           if (t.si < from) continue;
           int x = ctx.translateTime(s.getStartTime(t.si));
@@ -578,6 +655,48 @@ public class Ema9FlagQuality extends Study
             rr.add(new Rectangle(tx, ty - fm.getAscent(), fm.stringWidth(q), fm.getHeight()));
           }
           hits.add(new Object[] { rr, t.si, t.d });
+        }
+      }
+
+      String mode = set.getString(CANDLE_SIGN, SIGN_OFF);
+      if (!SIGN_OFF.equals(mode)) {
+        boolean outside = set.getBoolean(SIGN_OUTSIDE, false);
+        int thr = set.getInteger(THRESHOLD, 60);
+        int r0 = Math.max(2, (int) Math.round(Math.min(ms * 0.6, bw * 0.3)));
+        for (int i = Math.max(0, first); i < n; i++) {
+          if (i == n - 1 && !s.isComplete(i)) continue;
+          int x = ctx.translateTime(s.getStartTime(i));
+          if (x > b.x + b.width) break;
+          int cx = x + (int) Math.round(bw / 2);
+          boolean inWin = inWindow(s.getEndTime(i));
+          if (!inWin && !outside) continue;
+          Trade t = sigTrades.get(i);
+          int sd = t != null ? t.d : side(s, i);
+          Result r = t != null ? t.r : (sd != 0 ? cached(s, i, sd) : null);
+          int cy;
+          cy = sd >= 0 ? ctx.translateValue(s.getLow(i)) + 4 + ms * 2 : ctx.translateValue(s.getHigh(i)) - 4 - ms * 2;
+          Rectangle rr;
+          if (r != null) {
+            // Setup-Kerze: Dreieck (gefuellt = TAKE-Order, hohl = SKIP / ersetzte Order)
+            if (t != null) continue;   // an der Kerze schon gezeichnet
+            int h2 = (int) Math.round(ms * 0.8);
+            java.awt.Polygon tri = sd > 0
+                ? new java.awt.Polygon(new int[] { cx, cx - ms + 1, cx + ms - 1 }, new int[] { cy - h2, cy + h2, cy + h2 }, 3)
+                : new java.awt.Polygon(new int[] { cx, cx - ms + 1, cx + ms - 1 }, new int[] { cy + h2, cy - h2, cy - h2 }, 3);
+            boolean tk = r.q >= thr;
+            if (t != null && t.take && t.status != CANCELLED) { gc.setColor(good); gc.fillPolygon(tri); }
+            else { gc.setStroke(thin); gc.setColor(tk ? a(good, 160) : a(bad, 190)); gc.drawPolygon(tri); }
+            rr = tri.getBounds();
+            hits.add(new Object[] { grow(rr), i, sd });
+          } else {
+            // kein Setup: kleiner Punkt, Farbe = Seite der EMA (Body ueber / unter / an der EMA)
+            Color c = sd > 0 ? a(good, 110) : sd < 0 ? a(sc, 110) : a(bad, 90);
+            if (!inWin) c = a(c, 45);
+            gc.setColor(c);
+            gc.fillOval(cx - r0 / 2 - 1, cy - r0 / 2 - 1, r0 + 1, r0 + 1);
+            rr = new Rectangle(cx - r0, cy - r0, r0 * 2, r0 * 2);
+            hits.add(new Object[] { grow(rr), i, 0 });
+          }
         }
       }
 
