@@ -32,6 +32,7 @@ import com.motivewave.platform.sdk.common.desc.ColorDescriptor;
 import com.motivewave.platform.sdk.common.desc.DiscreteDescriptor;
 import com.motivewave.platform.sdk.common.desc.FontDescriptor;
 import com.motivewave.platform.sdk.common.desc.IntegerDescriptor;
+import com.motivewave.platform.sdk.common.desc.StringDescriptor;
 import com.motivewave.platform.sdk.common.menu.MenuDescriptor;
 import com.motivewave.platform.sdk.common.menu.MenuItem;
 import com.motivewave.platform.sdk.common.menu.MenuSeparator;
@@ -46,7 +47,11 @@ import com.motivewave.platform.sdk.study.StudyHeader;
  *   - Buys  = am Ask gehandeltes Volumen (aggressive Kaeufer)
  *   - Sells = am Bid gehandeltes Volumen (aggressive Verkaeufer)
  * und zeigt Totals + Delta. Reset per Klick auf "RESET" im Panel,
- * per Rechtsklick-Menue oder automatisch taeglich zu einer Uhrzeit.
+ * per Rechtsklick-Menue, per Hotkey oder automatisch taeglich zu einer Uhrzeit.
+ *
+ * Alle Zeiten sind Daten-Zeiten (nicht die PC-Uhr), damit es auch im Replay/Backtest funktioniert.
+ * Ticks werden ueber instrument.forEachTick() mit einem Cursor nachgelesen,
+ * so funktioniert es live und im Replay gleich.
  */
 @StudyHeader(
     namespace = "com.custom.buyselltotals",
@@ -56,8 +61,9 @@ import com.motivewave.platform.sdk.study.StudyHeader;
     desc = "Am Ask (Buys) und am Bid (Sells) gehandeltes Volumen pro Preis seit dem letzten Reset, mit Totals und Delta.",
     menu = "Custom",
     overlay = true,
-    requiresVolume = true)
-public class BuySellTotals extends Study
+    requiresVolume = true,
+    requiresBarUpdates = true)
+public class BuySellTotals extends Study implements Hotkeys.Target
 {
   // versteckt: Reset-Zeitpunkt (ms seit Epoch)
   private static final String RESET_TIME = "resetTime";
@@ -90,12 +96,16 @@ public class BuySellTotals extends Study
   private static final String AUTO_RESET = "autoReset";
   private static final String AR_OFF = "OFF", AR_DAILY = "DAILY";
   private static final String AR_HOUR = "arHour", AR_MIN = "arMin";
+  private static final String HK_ON = "hkOn", HK_KEY = "hkKey", HK_CTRL = "hkCtrl", HK_ALT = "hkAlt", HK_SHIFT = "hkShift";
 
   /** price-key (in Ticks) -> {buys, sells} */
   private final ConcurrentSkipListMap<Long, long[]> levels = new ConcurrentSkipListMap<>();
   private final AtomicLong totalBuys = new AtomicLong(), totalSells = new AtomicLong();
   private volatile long resetTime = 0;
-  private volatile long liveFrom = Long.MAX_VALUE;
+  // Cursor: letzter verarbeiteter Tick-Zeitstempel + Anzahl Ticks mit genau diesem Zeitstempel
+  private long cursorTime = 0;
+  private int cursorCount = 0;
+  private volatile DataContext lastCtx;
   private volatile long nextAutoReset = Long.MAX_VALUE;
   private volatile double tickSize = 0.25;
   private volatile Instrument instr;
@@ -153,19 +163,56 @@ public class BuySellTotals extends Study
     gr.addRow(new DiscreteDescriptor(AUTO_RESET, "Modus", AR_OFF, ar));
     gr.addRow(new IntegerDescriptor(AR_HOUR, "Stunde (Chart-Zeitzone)", 15, 0, 23, 1),
               new IntegerDescriptor(AR_MIN, "Minute", 30, 0, 59, 1));
+
+    var gh = tab3.addGroup("Hotkey");
+    gh.addRow(new BooleanDescriptor(HK_ON, "Hotkey aktiv", true));
+    gh.addRow(new StringDescriptor(HK_KEY, "Taste (z.B. R, F5, Space)", "R"));
+    gh.addRow(new BooleanDescriptor(HK_CTRL, "Ctrl", true),
+              new BooleanDescriptor(HK_ALT, "Alt", false),
+              new BooleanDescriptor(HK_SHIFT, "Shift", true));
   }
 
   @Override
   public void onLoad(Defaults defaults)
   {
     panel = new Panel();
+    Hotkeys.register(this);
+  }
+
+  @Override
+  public void destroy()
+  {
+    Hotkeys.unregister(this);
+    super.destroy();
+  }
+
+  // ---------------------------------------------------------------- Hotkey
+
+  @Override
+  public boolean matches(String key, boolean ctrl, boolean alt, boolean shift)
+  {
+    var st = getSettings();
+    if (st == null || !st.getBoolean(HK_ON, true)) return false;
+    String k = st.getString(HK_KEY, "R");
+    if (k == null || k.trim().isEmpty()) return false;
+    return k.trim().equalsIgnoreCase(key)
+        && ctrl == st.getBoolean(HK_CTRL, true)
+        && alt == st.getBoolean(HK_ALT, false)
+        && shift == st.getBoolean(HK_SHIFT, true);
+  }
+
+  @Override
+  public void hotkeyReset()
+  {
+    resetNow();
   }
 
   // ---------------------------------------------------------------- Daten
 
   @Override
-  protected void calculateValues(DataContext ctx)
+  protected synchronized void calculateValues(DataContext ctx)
   {
+    lastCtx = ctx;
     instr = ctx.getInstrument();
     if (instr == null) return;
     tickSize = instr.getTickSize() > 0 ? instr.getTickSize() : 0.01;
@@ -174,14 +221,14 @@ public class BuySellTotals extends Study
 
     DataSeries s = ctx.getDataSeries();
     lastBarTime = (s != null && s.size() > 0) ? s.getStartTime(s.size() - 1) : 0;
-    long now = ctx.getCurrentTime();
+    long now = dataNow(ctx, 0);
 
     long r = 0;
     String rt = getSettings().getString(RESET_TIME);
     try { if (rt != null && !rt.isEmpty()) r = Long.parseLong(rt); } catch (NumberFormatException ignore) {}
-    if (r <= 0) r = lastBarTime > 0 ? lastBarTime : now;   // noch nie resettet: ab aktuellem Bar
+    // nie resettet, oder Reset liegt nach dem aktuellen Datenstand (z.B. Replay zurueckgespult)
+    if (r <= 0 || r > now) r = lastBarTime > 0 ? lastBarTime : now;
 
-    // Auto-Reset: letzte faellige Reset-Uhrzeit beruecksichtigen
     if (isDailyReset()) {
       long last = lastDailyBoundary(now);
       if (last > r) r = last;
@@ -189,42 +236,112 @@ public class BuySellTotals extends Study
     } else {
       nextAutoReset = Long.MAX_VALUE;
     }
-    resetTime = r;
 
-    levels.clear();
-    totalBuys.set(0);
-    totalSells.set(0);
-    liveFrom = now;
-    if (now > resetTime) instr.forEachTick(resetTime, now, false, this::add);
+    resetTime = r;
+    clearCounts();
+    cursorTime = r;
+    cursorCount = 0;
+    sync(now);
 
     clearFigures();
     if (panel == null) panel = new Panel();
     addFigure(panel);
   }
 
+  /** true sobald MotiveWave onTick() liefert (live und i.d.R. im Replay). Dann zaehlen wir direkt die gelieferten Ticks. */
+  private volatile boolean tickFeed = false;
+
   @Override
   public void onTick(DataContext ctx, Tick tick)
   {
+    lastCtx = ctx;
+    tickFeed = true;
+    countLive(tick);
+  }
+
+  @Override
+  public void onBarUpdate(DataContext ctx)
+  {
+    lastCtx = ctx;
+    if (!tickFeed) sync(dataNow(ctx, 0));   // Fallback, falls kein onTick kommt
+  }
+
+  /** Einen live/Replay gelieferten Tick zaehlen (Cursor verhindert Doppelzaehlung mit der Historie). */
+  private synchronized void countLive(Tick tick)
+  {
     if (instr == null) return;
     long t = tick.getTime();
-    if (t < liveFrom || t < resetTime) return;
-
+    if (t < cursorTime - 60_000L) {           // Zeit springt zurueck (Replay neu gestartet/zurueckgespult)
+      applyReset(t);
+      cursorTime = t;
+      cursorCount = 0;
+    }
+    if (t < cursorTime) return;               // schon ueber die Historie gezaehlt
+    if (t == cursorTime) cursorCount++; else { cursorTime = t; cursorCount = 1; }
+    if (t < resetTime) return;
     if (t >= nextAutoReset) {
       long b = lastDailyBoundary(t);
-      doReset(b);
+      applyReset(b);
       nextAutoReset = b + 86_400_000L;
     }
-
     add(tick);
-    long now = System.currentTimeMillis();
-    if (now - lastRedraw > 100) { lastRedraw = now; notifyRedraw(); }
+    long w = System.currentTimeMillis();
+    if (w - lastRedraw > 100) { lastRedraw = w; notifyRedraw(); }
   }
 
   @Override
   public void onBarClose(DataContext ctx)
   {
+    lastCtx = ctx;
     DataSeries s = ctx.getDataSeries();
     if (s != null && s.size() > 0) lastBarTime = s.getStartTime(s.size() - 1);
+    if (!tickFeed) sync(dataNow(ctx, 0));
+  }
+
+  /** Aktuelle Daten-Zeit: im Replay die Replay-Zeit, live die neueste bekannte Zeit. */
+  private long dataNow(DataContext ctx, long tickTime)
+  {
+    long t = Math.max(ctx.getCurrentTime(), tickTime);
+    if (ctx.isReplayMode()) {
+      // Im Replay nie ueber das Ende des aktuellen Replay-Bars hinaus lesen (keine "Zukunfts"-Ticks)
+      DataSeries s = ctx.getDataSeries();
+      if (s != null && s.size() > 0) t = Math.min(t, Math.max(tickTime, s.getEndTime(s.size() - 1)));
+    } else if (instr != null) {
+      t = Math.max(t, instr.getLastTimestamp());
+    }
+    return t;
+  }
+
+  /** Liest alle neuen Ticks ab dem Cursor bis 'now' nach (ohne Doppelzaehlung). */
+  private synchronized void sync(long now)
+  {
+    if (instr == null || now < cursorTime) return;
+    final long fromTime = cursorTime;
+    final int skipAtFrom = cursorCount;
+    final int[] seenAtFrom = {0};
+    boolean[] changed = {false};
+    try {
+    instr.forEachTick(fromTime, now + 1, false, tick -> {
+      long t = tick.getTime();
+      if (t < fromTime || t > now) return;
+      if (t == fromTime && seenAtFrom[0] < skipAtFrom) { seenAtFrom[0]++; return; }
+      if (t == cursorTime) cursorCount++; else if (t > cursorTime) { cursorTime = t; cursorCount = 1; }
+      if (t < resetTime) return;
+      if (t >= nextAutoReset) {
+        long b = lastDailyBoundary(t);
+        applyReset(b);
+        nextAutoReset = b + 86_400_000L;
+      }
+      add(tick);
+      changed[0] = true;
+    });
+    } catch (Throwable ex) {
+      // keine Tick-Historie verfuegbar (z.B. manche Replay-/Datenquellen) -> nur live/Replay-Ticks
+    }
+    if (changed[0]) {
+      long w = System.currentTimeMillis();
+      if (w - lastRedraw > 100) { lastRedraw = w; notifyRedraw(); }
+    }
   }
 
   private void add(Tick tick)
@@ -237,6 +354,13 @@ public class BuySellTotals extends Study
       if (tick.isAskTick()) { v[0] += vol; totalBuys.addAndGet(vol); }
       else { v[1] += vol; totalSells.addAndGet(vol); }
     }
+  }
+
+  private void clearCounts()
+  {
+    levels.clear();
+    totalBuys.set(0);
+    totalSells.set(0);
   }
 
   private boolean isDailyReset()
@@ -254,20 +378,23 @@ public class BuySellTotals extends Study
     return b.toInstant().toEpochMilli();
   }
 
-  private void doReset(long time)
+  /** Zaehler leeren, Reset-Zeit merken. Bereits gesehene Ticks bleiben durch den Cursor ausgeschlossen. */
+  private void applyReset(long time)
   {
     resetTime = time;
-    liveFrom = Math.min(liveFrom, time);
-    levels.clear();
-    totalBuys.set(0);
-    totalSells.set(0);
-    getSettings().setString(RESET_TIME, String.valueOf(time));
-    notifyRedraw();
+    clearCounts();
   }
 
+  /** Reset auf den aktuellen Daten-Zeitpunkt (Replay-Zeit im Backtest, nicht die PC-Uhr). */
   private void resetNow()
   {
-    doReset(System.currentTimeMillis());
+    synchronized (this) {
+      DataContext ctx = lastCtx;
+      if (ctx != null && !tickFeed) sync(dataNow(ctx, 0));   // erst alles bis jetzt einlesen ...
+      applyReset(cursorTime + 1);              // ... dann ab dem naechsten Tick neu zaehlen
+    }
+    getSettings().setString(RESET_TIME, String.valueOf(resetTime));
+    notifyRedraw();
   }
 
   // ---------------------------------------------------------------- Interaktion
@@ -279,6 +406,16 @@ public class BuySellTotals extends Study
     items.add(new MenuSeparator());
     items.add(new MenuItem("Buy/Sell Totals resetten", this::resetNow));
     return new MenuDescriptor(items, true);
+  }
+
+  @Override
+  public boolean onDoubleClick(Point p, int flags)
+  {
+    if (panel != null && panel.area != null && panel.area.contains(p)) {
+      resetNow();
+      return false;
+    }
+    return true;
   }
 
   @Override
@@ -296,7 +433,7 @@ public class BuySellTotals extends Study
   private class Panel extends Figure
   {
     volatile Rectangle resetBtn;
-    private volatile Rectangle area;
+    volatile Rectangle area;
 
     @Override
     public boolean isVisible(DrawContext ctx) { return true; }
