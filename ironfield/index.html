@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ironfield Simulator</title>
+<meta name="claude:search" content="Ironfield is a realistic 3D combined-arms vehicle simulator in the browser, built with three.js. Pick a walking mech, a destroyer, a fighter jet, an attack helicopter or a starfighter and operate it in first-person cockpit or third-person chase view over a procedurally generated island, open ocean and an asteroid field. Each machine has its own physics, systems and instrument HUD: heat management, engine telegraph and stabilised gunnery, an aerodynamic flight model, rotor spool-up and collective, Newtonian flight with power distribution.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a working military simulator — terse, technical, confident; the machines are the stars.
+IDEA: the hangar selection board of a combined-arms training range, stencilled over the live 3D world.
+PICTURE: the real-time 3D island itself, orbiting behind the board; each card carries a drawn silhouette.
+COLOUR and TYPE: olive drab and gunmetal glass panels, bone-white text, one signal-orange accent; Chakra Petch for stencilled labels, Barlow for body.
+LAYOUT: title block top-left, five machine cards in a wrapping row, controls/quality strip beneath; HUD canvas over the full-bleed view in play.
+*/
+:root{color-scheme:dark;--ink:#ecebe4;--dim:#b9b8ad;--olive:#2a3124;--panel:rgba(22,27,20,.78);--line:rgba(236,235,228,.18);--sig:#ff6a2b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d100c;color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif}
+#view,#hud{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{pointer-events:none}
+.layer{position:fixed;inset:0;display:none;overflow:auto}
+body[data-state=loading] #loading,body[data-state=menu] #menu,body[data-state=pause] #pause{display:flex}
+body[data-state=play] #view{cursor:crosshair}
+#loading{align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 40%,#283022,#0d100c 70%)}
+.load{width:min(420px,86vw)}
+.load h1{font:700 44px/1.05 "Chakra Petch",sans-serif;margin:0 0 6px}
+.track{height:6px;background:rgba(255,255,255,.1);margin:18px 0 10px}
+#loadbar{height:100%;width:0;background:var(--sig);transition:width .3s}
+#loadtext{color:var(--dim);font-size:14px}
+#menu{flex-direction:column;padding:clamp(18px,3.5vw,48px);gap:22px;background:linear-gradient(90deg,rgba(13,16,12,.86) 0%,rgba(13,16,12,.55) 55%,rgba(13,16,12,.2) 100%)}
+.title h1{font:700 clamp(36px,5.4vw,60px)/1.02 "Chakra Petch",sans-serif;margin:0;letter-spacing:.01em;text-wrap:balance}
+.title p{margin:10px 0 0;max-width:62ch;color:var(--dim)}
+.title .tag{display:inline-block;font:600 13px "Chakra Petch",sans-serif;color:#141810;background:var(--sig);padding:2px 9px;margin-bottom:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px;max-width:1240px}
+.card{appearance:none;text-align:left;color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:0;cursor:pointer;display:flex;flex-direction:column;font:inherit;backdrop-filter:blur(6px);transition:transform .15s,border-color .15s;min-height:44px}
+.card:hover,.card:focus-visible{border-color:var(--sig);transform:translateY(-2px);outline:none}
+.card:focus-visible{box-shadow:0 0 0 2px var(--sig)}
+.card svg{width:100%;height:112px;display:block;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0));border-bottom:1px solid var(--line)}
+.card .b{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.card h2{font:700 19px/1.1 "Chakra Petch",sans-serif;margin:0}
+.card .cls{font:600 13px "Chakra Petch",sans-serif;color:var(--sig)}
+.card p{margin:0;font-size:14px;color:var(--dim);line-height:1.4}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:6px 0 0;font-size:13px}
+.card dt{color:var(--dim)}.card dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.strip{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;max-width:1240px;font-size:14px;color:var(--dim)}
+.strip b{color:var(--ink);font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--line)}
+.seg button,.btn{appearance:none;font:600 14px "Chakra Petch",sans-serif;color:var(--ink);background:transparent;border:0;padding:10px 16px;min-height:44px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#141810}
+.btn{border:1px solid var(--sig);color:var(--ink)}
+.btn.primary{background:var(--sig);color:#141810}
+.btn:focus-visible,.seg button:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+#pause{align-items:center;justify-content:center;background:rgba(10,12,9,.55)}
+.pbox{background:var(--panel);border:1px solid var(--line);padding:26px 28px;width:min(440px,90vw);backdrop-filter:blur(8px)}
+.pbox h2{font:700 30px/1.1 "Chakra Petch",sans-serif;margin:0 0 8px}
+.pbox p{color:var(--dim);margin:0 0 18px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.note{font-size:13px;color:var(--dim)}
+#panel{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:max-content;max-width:100vw;display:none;flex-direction:column;background:linear-gradient(180deg,#2b302b,#1b1f1b);border:1px solid #4a5048;border-bottom:0;box-shadow:0 -8px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08);color:#dcdccf;font:500 12px/1.2 Barlow,sans-serif;user-select:none}
+body[data-state=play] #panel:not([hidden]){display:flex}
+.p-head{display:flex;align-items:center;gap:14px;padding:5px 12px;border-bottom:1px solid #3a4038;background:rgba(0,0,0,.25)}
+.p-title{font:700 13px "Chakra Petch",sans-serif;color:var(--ink)}.p-hint{color:#9a9a8e;flex:1}.p-hint b{color:var(--ink)}
+.p-x{appearance:none;background:none;border:1px solid #555b52;color:#cfcfc4;font:600 11px "Chakra Petch",sans-serif;padding:3px 10px;cursor:pointer}
+.p-body{display:flex;gap:0;overflow-x:auto;max-width:100vw}
+.p-sec{padding:6px 12px 10px;border-right:1px solid #3a4038;flex:none}.p-sec:last-child{border-right:0}
+.p-sec h3{margin:0 0 6px;font:600 11px "Chakra Petch",sans-serif;color:var(--sig);text-transform:none}
+.p-row{display:flex;gap:10px;align-items:flex-end}
+.p-check ol{margin:0;padding:0 0 0 16px;font-size:11.5px;max-width:230px;color:#b9b8ad}.p-check li{margin:1px 0}.p-check li.ok{color:#79d17b;text-decoration:line-through;text-decoration-color:rgba(121,209,123,.5)}
+.p-check li:not(.ok):first-of-type,.p-check li.ok+li:not(.ok){color:#fff;font-weight:600}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:52px}
+.ctl>label{font:600 10.5px "Chakra Petch",sans-serif;color:#b9b8ad;white-space:nowrap}
+.sw,.pb{appearance:none;position:relative;cursor:pointer;font:700 10px "Chakra Petch",sans-serif;color:#e6e6da}
+.sw{width:48px;height:62px;border:1px solid #11130f;background:radial-gradient(circle at 50% 40%,#3c423a,#252924);border-radius:4px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px 0}
+.sw .lamp{width:8px;height:8px;border-radius:50%;background:#3a2a22;box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
+.sw.on .lamp{background:#7dff6a;box-shadow:0 0 8px #7dff6a}
+.sw.warn .lamp{background:#ff5a3c;box-shadow:0 0 8px #ff5a3c}
+.sw .tog{width:10px;height:24px;border-radius:5px;background:linear-gradient(90deg,#9aa0a0,#e8ece9 45%,#8a8f8f);transform:translateY(5px) perspective(40px) rotateX(-35deg);transition:transform .12s;box-shadow:0 3px 3px rgba(0,0,0,.5)}
+.sw.on .tog{transform:translateY(-3px) perspective(40px) rotateX(35deg)}
+.sw .guard{position:absolute;inset:-2px;border-radius:4px;background:repeating-linear-gradient(135deg,rgba(200,40,30,.85) 0 7px,rgba(30,10,8,.85) 7px 14px);transform-origin:top;transition:transform .2s}
+.sw.open .guard,.sw.on .guard{transform:scaleY(.16)}
+.pb{width:62px;height:46px;border:1px solid #11130f;border-radius:4px;background:linear-gradient(180deg,#4a5048,#2e332d);box-shadow:0 3px 0 #10120f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0 3px}
+.pb:active,.pb.down{transform:translateY(2px);box-shadow:0 1px 0 #10120f}
+.pb .lamp{width:30px;height:4px;border-radius:2px;background:#2a2622}
+.pb[data-lamp=on] .lamp{background:#7dff6a;box-shadow:0 0 6px #7dff6a}.pb[data-lamp=amber] .lamp{background:#ffb02e;box-shadow:0 0 6px #ffb02e}.pb[data-lamp=red] .lamp{background:#ff4b3a;box-shadow:0 0 6px #ff4b3a}
+.pb .cap{line-height:1.05;text-align:center}
+.pb:disabled{opacity:.45}
+.track{position:relative;background:#0f110e;border:1px solid #4a5048;border-radius:3px;cursor:pointer;touch-action:none}
+.ctl-lever .track{width:24px;height:92px}.ctl-hslider .track{width:150px;height:24px;margin:22px 0 18px}
+.knob{position:absolute;background:linear-gradient(180deg,#f0f0e8,#9da29c);border:1px solid #111;border-radius:3px;box-shadow:0 2px 4px rgba(0,0,0,.6)}
+.ctl-lever .knob{left:-9px;width:40px;height:14px;transform:translateY(50%)}
+.ctl-hslider .knob{top:-6px;width:14px;height:34px;transform:translateX(-50%)}
+.det{position:absolute;background:var(--sig)}.ctl-lever .det{left:-4px;right:-4px;height:2px}.ctl-hslider .det{top:-4px;bottom:-4px;width:2px}
+.track:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+.val{font:700 11px "Chakra Petch",sans-serif;color:#e6e6da;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sel{display:flex;gap:2px}.sel.vert{flex-direction:column}
+.sel button{appearance:none;background:#20241f;border:1px solid #3e443c;color:#b9b8ad;font:600 10px "Chakra Petch",sans-serif;padding:3px 8px;cursor:pointer;min-width:84px;text-align:left}
+.sel button.on{background:#e6e6da;color:#141810}.sel button:disabled{opacity:.35;cursor:not-allowed}
+.pips{display:flex;gap:6px}.pcol{display:flex;flex-direction:column;gap:2px;align-items:center}
+.pcol button{appearance:none;width:26px;height:12px;border:1px solid #3e443c;background:#1a1e19;cursor:pointer;padding:0}.pcol button.on{background:#7fe3ff;box-shadow:0 0 5px rgba(127,227,255,.6)}
+.pcol span{font:600 10px "Chakra Petch",sans-serif;color:#b9b8ad}
+.gauge{display:flex;flex-direction:column;align-items:center;gap:3px}.gbar{width:84px;height:8px;background:#0f110e;border:1px solid #3e443c}.gbar i{display:block;height:100%;background:#9de07a}.gbar i.hot{background:#ff5a3c}
+.gv{font:700 11px "Chakra Petch",sans-serif;font-variant-numeric:tabular-nums}
+.sw:focus-visible,.pb:focus-visible,.sel button:focus-visible,.pcol button:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.card{transition:none}}
+@media (max-width:600px){#menu{background:rgba(13,16,12,.85)}.card svg{height:90px}}
+</style>
+</head>
+<body data-state="loading">
+<canvas id="view"></canvas>
+<canvas id="hud"></canvas>
+<div id="panel" hidden></div>
+
+<section id="loading" class="layer" aria-live="polite">
+  <div class="load">
+    <h1>Ironfield</h1>
+    <div class="note">Combined-arms vehicle simulator</div>
+    <div class="track"><div id="loadbar"></div></div>
+    <div id="loadtext">Loading three.js…</div>
+  </div>
+</section>
+
+<section id="menu" class="layer">
+  <div class="title">
+    <span class="tag">Training range · live</span>
+    <h1>Ironfield</h1>
+    <p>Choose a machine. Each one runs its own physics and systems — manage reactor heat in the walker, conn a destroyer through the swell, fly a fighter on a real lift-and-drag model, spool up a helicopter's rotor, or fight in Newtonian space. Every machine starts cold: work the switches and levers on its cockpit panel to bring it to life, then fly, drive and fight with the mouse. <b>V</b> switches cockpit and chase view.</p>
+  </div>
+  <div class="cards">
+    <button class="card" data-kind="mech">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><rect x="82" y="22" width="56" height="30" rx="3"/><rect x="70" y="16" width="16" height="16"/><rect x="134" y="16" width="16" height="16"/><rect x="62" y="34" width="14" height="30"/><rect x="144" y="34" width="14" height="30"/><rect x="56" y="58" width="10" height="20" fill="#ff6a2b"/><rect x="154" y="58" width="10" height="20" fill="#ff6a2b"/><rect x="90" y="52" width="40" height="10"/><path d="M92 62l-8 22 8 18h-12v4h22l-6-22 6-22z"/><path d="M128 62l8 22-8 18h12v4h-22l6-22-6-22z"/></g><rect x="96" y="30" width="28" height="5" fill="#7fd0e8"/></svg>
+      <div class="b"><span class="cls">Bipedal walker</span><h2>MW-7 Warden</h2><p>Procedural gait on real terrain, torso twist, heat and reactor shutdown, jump jets.</p>
+      <dl><dt>Mass</dt><dd>65 t</dd><dt>Top speed</dt><dd>63 km/h</dd><dt>Weapons</dt><dd>2× autocannon, 12 missiles</dd></dl></div>
+    </button>
+    <button class="card" data-kind="ship">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><path d="M14 74h186l-16 18H34z" fill="#c9c7b9"/><path d="M34 92h150l-4 6H38z" fill="#8a3b2c"/><g fill="#c9c7b9"><rect x="96" y="50" width="34" height="24"/><rect x="102" y="40" width="22" height="10"/><rect x="111" y="18" width="3" height="22"/><rect x="104" y="22" width="18" height="2"/><rect x="74" y="56" width="12" height="18"/><rect x="40" y="60" width="26" height="14"/><rect x="146" y="64" width="16" height="10"/><rect x="160" y="66" width="22" height="3" fill="#ff6a2b"/><rect x="128" y="60" width="14" height="14"/><rect x="138" y="62" width="18" height="2.5"/></g><path d="M0 100q20-6 40 0t40 0 40 0 40 0 60 0v12H0z" fill="#2f5a66" opacity=".7"/></svg>
+      <div class="b"><span class="cls">Guided-missile destroyer</span><h2>DDG-71 Resolute</h2><p>Engine telegraph, rudder lag, wave-driven roll and pitch, stabilised ballistic gunnery, CIWS.</p>
+      <dl><dt>Displacement</dt><dd>8,900 t</dd><dt>Flank speed</dt><dd>31 kn</dd><dt>Weapons</dt><dd>3 twin mounts, 16 VLS</dd></dl></div>
+    </button>
+    <button class="card" data-kind="jet">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><path d="M20 58l40-6h110l26 6-26 6H60z"/><path d="M92 52l30-34h12l-10 34z"/><path d="M92 64l30 34h12l-10-34z"/><path d="M60 52l-18-18h-8l8 18z"/><path d="M60 64l-18 18h-8l8-18z"/></g><path d="M150 52q14 0 22 6-8 6-22 6z" fill="#7fd0e8"/><path d="M20 55l-14 3 14 3z" fill="#ff6a2b"/></svg>
+      <div class="b"><span class="cls">Multirole fighter</span><h2>F/A-31 Kestrel</h2><p>Lift, drag, stall and G-limits; flaps, gear, brakes, afterburner and a full flight HUD.</p>
+      <dl><dt>Thrust</dt><dd>82 kN · 132 kN AB</dd><dt>Ceiling</dt><dd>15 km</dd><dt>Weapons</dt><dd>Cannon, 4 missiles</dd></dl></div>
+    </button>
+    <button class="card" data-kind="heli">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><rect x="20" y="30" width="180" height="3"/><rect x="108" y="33" width="4" height="10"/><path d="M128 46q26 4 30 22-6 10-34 10H96q-10 0-12-12 2-16 44-20z"/><path d="M90 58H30l-6-10h-4l2 18h68z"/><rect x="86" y="84" width="70" height="3"/><rect x="100" y="76" width="3" height="10"/><rect x="140" y="76" width="3" height="10"/><rect x="104" y="66" width="34" height="6" fill="#ff6a2b"/></g><path d="M134 50q18 4 22 16h-24z" fill="#7fd0e8"/><circle cx="22" cy="50" r="10" fill="none" stroke="#c9c7b9" stroke-width="2"/></svg>
+      <div class="b"><span class="cls">Attack helicopter</span><h2>AH-9 Harrier</h2><p>Engine start and rotor spool-up, collective and cyclic, torque, ground effect and SAS.</p>
+      <dl><dt>Mass</dt><dd>5.2 t</dd><dt>Cruise</dt><dd>140 kt</dd><dt>Weapons</dt><dd>Chin gun, 38 rockets</dd></dl></div>
+    </button>
+    <button class="card" data-kind="space">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><path d="M30 56l100-12 60 12-60 12z"/><path d="M96 48l40-34h10l-14 36z"/><path d="M96 64l40 34h10l-14-36z"/></g><path d="M118 52q16 0 24 4-8 4-24 4z" fill="#7fd0e8"/><path d="M30 52l-22 4 22 4z" fill="#7fd0e8" opacity=".8"/><circle cx="182" cy="22" r="2" fill="#ecebe4"/><circle cx="40" cy="20" r="1.5" fill="#ecebe4"/><circle cx="200" cy="90" r="1.5" fill="#ecebe4"/><circle cx="70" cy="96" r="1" fill="#ecebe4"/></svg>
+      <div class="b"><span class="cls">Space superiority fighter</span><h2>SF-2 Lance</h2><p>Six-degree-of-freedom Newtonian flight, flight assist, power distributor, shields and docking.</p>
+      <dl><dt>Mass</dt><dd>22 t</dd><dt>Main drive</dt><dd>2.2 g</dd><dt>Weapons</dt><dd>Twin lasers, 8 missiles</dd></dl></div>
+    </button>
+  </div>
+  <div class="strip">
+    <span class="seg" role="group" aria-label="Graphics quality"><button data-quality="high">High quality</button><button data-quality="medium">Performance</button></span>
+    <button id="resume" class="btn primary" hidden>Resume</button>
+    <span><b>Cursor</b> steers and aims · <b>click</b> the cockpit panel to start up and operate · <b>V</b> camera · <b>Tab</b> this menu · <b>Esc</b> pause</span>
+  </div>
+</section>
+
+<section id="pause" class="layer">
+  <div class="pbox">
+    <h2>Paused</h2>
+    <p>The simulation is on hold. Tab opens vehicle select.</p>
+    <div class="row"><button id="pauseResume" class="btn primary">Resume</button><button id="pauseMenu" class="btn">Vehicle select</button></div>
+  </div>
+</section>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
