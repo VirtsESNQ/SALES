@@ -166,6 +166,22 @@ export class Heli extends Vehicle {
     return [['BATTERY — ON', this.batt], ['FUEL VALVE — OPEN', this.fuelValve], ['ROTOR BRAKE — OFF', !this.rotorBrake], ['STARTER — press', this.engineOn], ['ROTOR — wait for 100%', this.rpm > 0.98],
       ['COLLECTIVE — raise to lift', !this.onGround], ['MASTER ARM — ARMED', this.armed]];
   }
+  cockpit() {
+    return { style: 'heli', yoke: true, triggerKey: 'Space',
+      hero: [{ kind: 'stick', pos: [0, -0.82, -0.34], len: 0.34, get: () => this.stickPos || { x: 0, y: 0 }, tip: 'Cyclic — hold left mouse on the view and drag (back = nose up)' },
+        { kind: 'collective', item: 'Collective', pos: [-0.42, -0.49, -0.08], len: 0.36, a1: 0.5, label: 'COLLECTIVE' },
+        { kind: 'pedals', pos: [0, -1.0, -0.78], get: () => this.pedalTrim }],
+      help: [['Space', 'Chin gun (aims at cursor)'], ['Shift / Ctrl', 'Collective'], ['Q / E', 'Pedals']],
+      dials: () => {
+        const vh = Math.hypot(this.vel.x, this.vel.z);
+        return [{ label: 'AIRSPEED', unit: 'KNOTS', v: vh * 1.94384, min: 0, max: 200, ticks: 10 },
+          { label: 'RADAR ALT', unit: 'FT', v: Math.max(0, (this.agl || 0) * 3.28084), min: 0, max: 1500, ticks: 6, amber: [0, 50] },
+          { label: 'VERT SPEED', unit: 'FT/MIN ×100', v: clamp(this.vel.y * 196.85 / 100, -20, 20), min: -20, max: 20, ticks: 8, fmt: () => Math.round(this.vel.y * 196.85) + '' },
+          { label: 'ROTOR', unit: 'NR %', v: this.rpm * 100, min: 0, max: 120, ticks: 12, green: [95, 105], red: [108, 120], tick: (v) => Math.round(v / 10) },
+          { label: 'TORQUE', unit: '%', v: this.collective * this.rpm * this.rpm * 100, min: 0, max: 120, ticks: 12, red: [100, 120], tick: (v) => Math.round(v / 10) },
+          { label: 'FUEL', unit: 'KG', v: this.fuel, min: 0, max: 1200, ticks: 6, red: [0, 200], hot: this.fuel < 200 }];
+      } };
+  }
   panelSpec() {
     return [
       { title: 'Engine', items: [

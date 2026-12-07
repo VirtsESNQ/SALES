@@ -9,9 +9,9 @@ const SHELL_V = 460;
 export class Ship extends Vehicle {
   constructor(g) {
     super(g);
-    this.name = 'DDG-71 Resolute destroyer'; this.radius = 32; this.maxHp = this.hp = 900; this.hudColor = '#e6f3ff'; this.fov = 60;
+    this.name = 'DDG-71 Resolute destroyer'; this.radius = 32; this.maxHp = this.hp = 900; this.hudColor = '#e6f3ff'; this.fov = 72;
     this.yaw = 0; this.speed = 0; this.order = 2; this.rudder = 0; this.yawRate = 0; this.pitch = 0; this.roll = 0; this.heave = 0;
-    this.aimYaw = 0; this.aimPitch = 0.02; this.zoom = false; this.aim = null;
+    this.aimYaw = 0; this.aimPitch = -0.1; this.zoom = false; this.aim = null;
     this.gt = [{ rpm: 0, st: false }, { rpm: 0, st: false }]; this.armed = false; this.mountOn = [true, true, true]; this.vlsArm = false; this.zoomT = false; this.fireReq = false; this.launchReq = false;
     this.vls = 16; this.ciwsAmmo = 1500; this.ciwsAuto = false; this.ciwsCD = 0; this.salvoCount = 0;
     this.lockCand = null; this.lockT = 0; this.locked = null; this.grounded = false;
@@ -89,11 +89,11 @@ export class Ship extends Vehicle {
     R.traverse((o) => { if (o.isMesh && o !== hd) { o.castShadow = true; o.receiveShadow = true; } });
     this.anchor = new THREE.Object3D(); this.anchor.position.set(0, 18, 19.8); R.add(this.anchor);
   }
-  spawn() { this.pos.set(-400, 0, 4400); this.yaw = Math.PI / 2; this.aimYaw = Math.PI * 0.75; }
+  spawn() { this.pos.set(-400, 0, 4400); this.yaw = Math.PI / 2; this.aimYaw = Math.PI / 2; }
   update(dt, input) {
     const g = this.g, w = g.world, fx = g.fx;
     if (!this.alive) { this.speed = damp(this.speed, 0, 0.3, dt); this.heave -= dt * 0.6; this.roll = damp(this.roll, 0.35, 0.3, dt); this.pos.y = this.heave; this.root.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, this.roll, 'YXZ')); return; }
-    const m = input.mouse; this.zoom = m.b[2] || this.zoomT;
+    const m = input.mouse; this.zoom = m.b[2] || this.zoomT || input.down('KeyZ');
     const ed = this.edge(input), rate = this.zoom ? 0.08 : 1.0;
     this.aimYaw -= ed.x * rate * dt; this.aimPitch = clamp(this.aimPitch - ed.y * rate * 0.5 * dt, -0.25, 0.6);
     // gas turbines
@@ -222,6 +222,19 @@ export class Ship extends Vehicle {
   checklist() {
     const on = this.gt.filter((t) => t.rpm >= 1).length;
     return [['GAS TURBINE 1 — START', this.gt[0].rpm >= 1], ['GAS TURBINE 2 — START', this.gt[1].rpm >= 1], ['TELEGRAPH — ring an order', this.order !== 2 && on > 0], ['HELM — set rudder', Math.abs(this.rudder) > 1], ['MASTER ARM — ARMED', this.armed], ['CIWS — AUTO', this.ciwsAuto]];
+  }
+  cockpit() {
+    return { style: 'bridge', look: 'aim',
+      hero: [{ kind: 'wheel', item: 'Rudder', pos: [0, -0.6, -0.42] },
+        { kind: 'telegraph', item: 'Engine telegraph', pos: [-0.52, -0.33, -0.6], rotY: 0.6, scale: 0.62 }],
+      help: [['Screen edge', 'Train the gun director'], ['Space', 'Launch VLS missile'], ['Z', 'Gunsight zoom (hold)']],
+      dials: () => [
+        { label: 'SPEED', unit: 'KNOTS', v: Math.abs(this.speed / KN), min: 0, max: 35, ticks: 7 },
+        { label: 'RUDDER', unit: 'DEG', v: this.rudder, min: -35, max: 35, ticks: 7, red: [-35, -30], green: [-3, 3], fmt: (v) => Math.abs(v).toFixed(0) + (v > 0.5 ? ' S' : v < -0.5 ? ' P' : '') },
+        { label: 'GT 1', unit: 'RPM %', v: this.gt[0].rpm * 100, min: 0, max: 110, ticks: 11, green: [95, 105], tick: (v) => Math.round(v / 10) },
+        { label: 'GT 2', unit: 'RPM %', v: this.gt[1].rpm * 100, min: 0, max: 110, ticks: 11, green: [95, 105], tick: (v) => Math.round(v / 10) },
+        { label: 'HULL', unit: '%', v: this.hp / this.maxHp * 100, min: 0, max: 100, ticks: 5, red: [0, 30] },
+        { label: 'VLS', unit: 'CELLS', v: this.vls, min: 0, max: 16, ticks: 8 }] };
   }
   panelSpec() {
     const gtBtn = (i) => ({ t: 'button', label: 'Turbine ' + (i + 1), cap: 'START', act: () => { const t = this.gt[i]; if (t.rpm >= 1) { t.rpm = 0; this.g.hud.message('Turbine ' + (i + 1) + ' shut down'); } else { t.st = true; this.g.hud.message('Turbine ' + (i + 1) + ' starting…'); } }, lamp: () => (this.gt[i].st ? 'amber' : this.gt[i].rpm >= 1 ? 'on' : '') });

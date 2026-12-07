@@ -250,6 +250,22 @@ export class Jet extends Vehicle {
     return [['BATTERY — ON', this.batt], ['APU — START, wait for READY', this.apu > 0.95], ['FUEL PUMPS — ON', this.fuelPump], ['ENGINE L — START', this.eng[0].running], ['ENGINE R — START', this.eng[1].running],
       ['FLAPS — T/O, brake OFF', this.flaps === 1 && !this.parkBrake], ['THROTTLE — MIL/AB, rotate 150 kt', !this.onGround], ['GEAR — UP', !this.gear], ['MASTER ARM — ARMED', this.armed]];
   }
+  cockpit() {
+    return { style: 'fighter', yoke: true, triggerKey: 'Space',
+      hero: [{ kind: 'stick', pos: [0, -0.8, -0.36], len: 0.3, get: () => this.stickPos || { x: 0, y: 0 } },
+        { kind: 'throttle', item: 'Throttle', pos: [-0.42, -0.48, -0.46], a0: 0.5, a1: -0.6, len: 0.15, label: 'THROTTLE' },
+        { kind: 'gear', item: 'Gear', pos: [-0.37, -0.42, -0.62], transit: () => this.gearT > 0.02 && this.gearT < 0.98 }],
+      help: [['Space', 'Cannon'], ['Shift / Ctrl', 'Throttle'], ['Q / E', 'Rudder'], ['G / F / B', 'Gear / flaps / airbrake']],
+      dials: () => {
+        const ft = this.pos.y * 3.28084;
+        return [{ label: 'AIRSPEED', unit: 'KNOTS', v: this.ias * 1.94384, min: 0, max: 800, ticks: 8, red: [750, 800] },
+          { label: 'ALTITUDE', unit: 'FT ×1000', v: ft / 1000 % 10, min: 0, max: 10, ticks: 10, fmt: () => Math.round(ft) + '' },
+          { label: 'VERT SPEED', unit: 'FT/MIN ×1000', v: clamp(this.vel.y * 196.85 / 1000, -6, 6), min: -6, max: 6, ticks: 6, fmt: () => Math.round(this.vel.y * 196.85) + '' },
+          { label: 'RPM L', unit: '%', v: this.eng[0].rpm * 100, min: 0, max: 110, ticks: 11, green: [60, 100], red: [102, 110], tick: (v) => Math.round(v / 10) },
+          { label: 'RPM R', unit: '%', v: this.eng[1].rpm * 100, min: 0, max: 110, ticks: 11, green: [60, 100], red: [102, 110], tick: (v) => Math.round(v / 10) },
+          { label: 'FUEL', unit: 'KG ×1000', v: this.fuel / 1000, min: 0, max: 4, ticks: 4, red: [0, 0.6], fmt: () => Math.round(this.fuel) + '', hot: this.fuel < 600 }];
+      } };
+  }
   panelSpec() {
     const eb = (i) => ({ t: 'button', label: 'Engine ' + (i ? 'R' : 'L'), cap: 'START', act: () => this.startEngine(i), lamp: () => (this.eng[i].starting ? 'amber' : this.eng[i].running ? 'on' : '') });
     return [

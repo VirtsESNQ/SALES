@@ -170,6 +170,21 @@ export class Spaceship extends Vehicle {
   checklist() {
     return [['MAIN POWER — ON', this.mainPower], ['REACTOR — START', this.reactorOn], ['THRUSTERS — ENABLE', this.thrusters], ['THROTTLE — set lever', Math.abs(this.throttle) > 0.03], ['MASTER ARM — ARMED', this.armed]];
   }
+  cockpit() {
+    return { style: 'space', yoke: true, triggerKey: 'KeyF',
+      hero: [{ kind: 'throttle', item: 'Throttle', pos: [-0.42, -0.48, -0.46], a0: 0.5, a1: -0.55, len: 0.16 },
+        { kind: 'stick', pos: [0.43, -0.56, -0.44], len: 0.14, get: () => ({ x: this.vstick.x, y: -this.vstick.y }), tip: 'Side-stick — hold left mouse on the view and drag to steer' }],
+      help: [['F', 'Lasers (trigger)'], ['W / S', 'Throttle'], ['Q / E', 'Roll'], ['A / D', 'Strafe']],
+      dials: () => {
+        const sp = this.vel.length();
+        return [{ label: 'VELOCITY', unit: 'm/s', v: sp, min: 0, max: 600, ticks: 6 },
+          { label: 'THROTTLE', unit: '%', v: this.throttle * 100, min: -30, max: 100, ticks: 13, tick: (v) => Math.round(v / 10) * 10 },
+          { label: 'SHIELD', unit: '%', v: this.shield, min: 0, max: 100, red: [0, 25], green: [60, 100], ticks: 5 },
+          { label: 'CAPACITOR', unit: '%', v: this.cap, min: 0, max: 100, amber: [0, 20], ticks: 5 },
+          { label: 'BOOST', unit: '%', v: this.boost, min: 0, max: 100, ticks: 5 },
+          { label: 'HULL', unit: '%', v: this.hp / this.maxHp * 100, min: 0, max: 100, red: [0, 30], ticks: 5, hot: this.hp < 30 }];
+      } };
+  }
   panelSpec() {
     return [
       { title: 'Power plant', items: [
@@ -196,7 +211,7 @@ export class Spaceship extends Vehicle {
   }
   updateCamera(cam, dt) {
     cam.fov = damp(cam.fov, this.fov + (this.boost < 99 && this.thrustVis.z > 0.9 ? 6 : 0), 3, dt); cam.near = 0.1; cam.updateProjectionMatrix();
-    this.lookYaw = this.lookPitch = 0;
+    if (!this.firstPerson) this.lookYaw = this.lookPitch = 0;
     if (this.firstPerson) this.cockpitCam(cam, this.anchor, dt);
     else {
       const back = new THREE.Vector3(0, 6, -28).applyQuaternion(this.q).add(this.pos);

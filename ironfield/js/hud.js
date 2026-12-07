@@ -26,6 +26,7 @@ export class HUD {
     if (label) { this.font(11, 600); this.text(label, x, y - 4, 'left'); }
   }
   panel(x, y, lines, col) {
+    if (this.capture) { this.captured = lines; return; } // shown on the cockpit MFD instead
     const c = this.ctx; this.font(13, 600);
     const w = 230, h = lines.length * 18 + 12;
     c.fillStyle = 'rgba(8,12,10,0.42)'; c.fillRect(x, y, w, h);
@@ -52,9 +53,10 @@ export class HUD {
       if (t === lockT) { this.font(12, 700); c.fillText('LOCK', s.x, s.y - sz - 12); }
     }
   }
-  minimap(x, y, size, heading, col) {
+  minimap(x, y, size, heading, col, range = 3000, force = false) {
+    if (this.capture && !force) { this.capturedMap = { heading }; return; }
     const w = this.g.world; if (!w.minimap) return;
-    const c = this.ctx, P = this.g.player.pos, scale = size / 3000; // 3 km window
+    const c = this.ctx, P = this.g.player.pos, scale = size / range;
     c.save(); c.beginPath(); c.arc(x, y, size / 2, 0, 7); c.clip();
     c.fillStyle = '#0b1416'; c.fillRect(x - size / 2, y - size / 2, size, size);
     c.translate(x, y); c.rotate(heading);
@@ -74,7 +76,12 @@ export class HUD {
     if (g.state !== 'play' || !g.player) return;
     const P = g.player;
     const ph = g.panel ? g.panel.height() : 0;
-    P.drawHUD(this, this.W, this.H - ph);
+    const ck = g.cockpit && g.cockpit.active; this.capture = ck;
+    const clip = ck && g.cockpit.hudClip();
+    if (clip) { c.save(); c.beginPath(); clip.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.clip(); }
+    P.drawHUD(this, this.W, this.H - ph); this.capture = false;
+    if (clip) c.restore();
+    if (ck && P.checklist && P.alive) { const nx = P.checklist().find((x) => !x[1]); if (nx) { this.font(14, 600); c.fillStyle = 'rgba(8,12,10,0.55)'; const t = 'NEXT STEP: ' + nx[0]; const tw = c.measureText(t).width; c.fillRect(this.W / 2 - tw / 2 - 12, 54, tw + 24, 26); this.text(t, this.W / 2, 72, 'center', '#ffd24a'); } }
     const col = P.hudColor || '#9dffb0';
     // hit marker
     if (this.hit > 0) { this.hit -= dt; c.strokeStyle = this.hitKind === 2 ? '#ff4b3a' : '#ffffff'; c.lineWidth = 2; const x = this.W / 2, y = this.H / 2; c.beginPath(); for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.moveTo(x + a * 8, y + b * 8); c.lineTo(x + a * 16, y + b * 16); } c.stroke(); }
@@ -89,7 +96,7 @@ export class HUD {
     c.globalAlpha = 1;
     // help
     if (this.showHelp) {
-      const lines = [...P.help, ['V', 'Cockpit / chase view'], ['`', 'Show / hide control panel'], ['H', 'Hide this list'], ['Tab', 'Vehicle select'], ['Esc', 'Pause'], ['Enter', 'Respawn']];
+      const lines = [...(ck ? g.cockpit.help() : P.help), ['V', 'Cockpit / chase view'], ['`', 'Show / hide control panel'], ['H', 'Hide this list'], ['Tab', 'Vehicle select'], ['Esc', 'Pause'], ['Enter', 'Respawn']];
       this.font(12, 600); const w = 260, h = lines.length * 16 + 30, x = this.W - w - 14, y = 14;
       c.fillStyle = 'rgba(8,12,10,0.5)'; c.fillRect(x, y, w, h); c.fillStyle = col; this.font(13, 700); this.text('CONTROLS', x + 10, y + 19);
       this.font(12, 500); lines.forEach(([k, v], i) => { this.text(k, x + 10, y + 38 + i * 16, 'left', col); this.text(v, x + 92, y + 38 + i * 16, 'left', 'rgba(255,255,255,0.85)'); });

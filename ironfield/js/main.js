@@ -10,6 +10,7 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { HUD } from './hud.js';
 import { Panel } from './panel.js';
+import { Cockpit } from './cockpit.js';
 import { raySphere } from './util.js';
 import { Mech } from './vehicles/mech.js';
 import { Ship } from './vehicles/ship.js';
@@ -35,6 +36,7 @@ class Game {
     this.input = new Input(canvas); this.audio = new Audio(); this.fx = new FX(); this.proj = new Projectiles(this); this.targets = new Targets(this);
     this.hud = new HUD(this, document.getElementById('hud'));
     this.panel = new Panel(this, document.getElementById('panel'));
+    this.cockpit = new Cockpit(this);
     this.state = 'loading'; this.score = 0; this.time = 0; this.fpsAvg = 1 / 60; this.player = null; this.hadLock = false;
     addEventListener('resize', () => this.resize());
 
@@ -56,7 +58,9 @@ class Game {
     this.composer = new EffectComposer(this.renderer, rt);
     this.renderPass = new RenderPass(this.world.scene, this.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.55, 0.92);
-    this.composer.addPass(this.renderPass); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
+    // the 3D cockpit is drawn over the world with its own near plane and lighting
+    this.ckPass = new RenderPass(this.cockpit.scene, this.cockpit.cam); this.ckPass.clear = false; this.ckPass.clearDepth = true; this.ckPass.enabled = false;
+    this.composer.addPass(this.renderPass); this.composer.addPass(this.ckPass); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
     this.bloom.enabled = this.quality === 'high';
   }
   setWorld(w) {
@@ -85,8 +89,8 @@ class Game {
     if (this.world !== w) this.setWorld(w); else { this.proj.clear(); this.fx.clear(); }
     this.kind = kind;
     const v = new KINDS[kind](this); this.player = v; w.scene.add(v.root); v.spawn();
-    v.setFirstPerson(this.firstPerson ?? false);
-    this.panel.build(v);
+    v.setFirstPerson(this.firstPerson ?? true);
+    this.panel.build(v); this.cockpit.build(v);
     this.camera.fov = v.fov; this.camera.updateProjectionMatrix();
     this.hud.msgs.length = 0; this.hud.message(v.name, 3);
     this.setState('play');
@@ -123,15 +127,19 @@ class Game {
     if (this.state === 'play') {
       this.time += dt;
       if (inp.hit('Tab') || inp.hit('KeyM')) { this.setState('menu'); document.exitPointerLock?.(); }
-      if (inp.hit('KeyV')) { this.firstPerson = !this.player.firstPerson; this.player.setFirstPerson(this.firstPerson); }
+      if (inp.hit('KeyV')) { this.firstPerson = !this.player.firstPerson; this.player.setFirstPerson(this.firstPerson); if (this.firstPerson && this.cockpit.built === this.player) this.cockpit.build(this.player); }
       if (inp.hit('KeyH')) this.hud.showHelp = !this.hud.showHelp;
       if (inp.hit('Backquote')) this.panel.toggle();
       if (inp.hit('Enter')) this.respawn();
       if (inp.hit('KeyP')) this.setState('pause');
       const P = this.player;
+      const ck = this.cockpit; ck.pre(dt, inp);
       P.update(dt, inp);
+      ck.post(inp);
       this.targets.update(dt); this.proj.update(dt);
       P.updateCamera(this.camera, dt);
+      ck.sync(dt);
+      this.panel.el.classList.toggle('fp', ck.active);
       this.panel.update();
       this.world.update(dt, this.camera.position, P.pos);
     } else {
@@ -142,6 +150,7 @@ class Game {
       if (this.state === 'menu' && !this.player) this.targets.update(dt);
     }
     this.fx.update(this.state === 'play' ? dt : 0);
+    this.ckPass.enabled = this.cockpit.active || (this.state === 'pause' && this.player && this.player.firstPerson && this.cockpit.built === this.player);
     this.composer.render();
     this.hud.draw(dt);
     inp.endFrame();

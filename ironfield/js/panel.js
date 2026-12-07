@@ -116,6 +116,6 @@ export class Panel {
     }
   }
   toggle() { this.open = !this.open; this.el.hidden = !this.open || !this.v; }
-  height() { return this.el.hidden ? 0 : this.el.offsetHeight; }
+  height() { return this.el.hidden || this.el.classList.contains('fp') ? 0 : this.el.offsetHeight; }
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -34,6 +34,7 @@ export class Vehicle {
   }
   // cursor offset from screen centre as a joystick (deadzone + gentle curve). Up on screen = +y here.
   stick(input, dead = 0.05) {
+    if (this.g.cockpit && this.g.cockpit.active) return this.g.cockpit.yokeStick();
     const f = (v) => { const a = Math.abs(v); if (a < dead) return 0; const t = Math.min(1, (a - dead) / (0.85 - dead)); return Math.sign(v) * (t * 0.35 + t * t * 0.65); };
     if (!input.inView && !input.mouse.b[0] && !input.mouse.b[2]) return { x: 0, y: 0 };
     return { x: f(input.mx), y: f(-input.my) };
@@ -45,13 +46,16 @@ export class Vehicle {
   }
   // ray through the mouse cursor
   aimFromCursor(max = 4000) {
-    const g = this.g, cam = g.camera; const v = new THREE.Vector3(g.input.mx, -g.input.my, 0.5).unproject(cam).sub(cam.position).normalize();
-    const r = g.raycast(cam.position, v, max, this); r.dir = v; return r;
+    const g = this.g, cam = g.camera;
+    if (g.cockpit && g.cockpit.active && g.cockpit.uiOver && this._aim) return this._aim; // cursor is on the panel: keep the last aim
+ const v = new THREE.Vector3(g.input.mx, -g.input.my, 0.5).unproject(cam).sub(cam.position).normalize();
+    const r = g.raycast(cam.position, v, max, this); r.dir = v; this._aim = r; return r;
   }
   armedCheck() { if (!this.armed) { if (this.g.time - (this._armMsg || -9) > 2) { this._armMsg = this.g.time; this.g.hud.message('MASTER ARM is SAFE — arm it on the panel'); } return false; } return true; }
   // generic free look from mouse (for vehicles flown with the keyboard)
   freeLook(dt, input, limitYaw = 2.6, limitPitch = 1.3, recenter = true) {
     const m = input.mouse, s = 0.0024;
+    if (this.g.cockpit && this.g.cockpit.active) return; // the cockpit owns the head (right-drag look)
     if (input.down('AltLeft') || input.mouse.b[1]) { this.lookYaw = -input.mx * limitYaw; this.lookPitch = -input.my * limitPitch; this.lookIdle = 0; return; }
     if (false) { this.lookYaw = clamp(this.lookYaw - m.dx * s, -limitYaw, limitYaw); this.lookPitch = clamp(this.lookPitch - m.dy * s, -limitPitch, limitPitch); this.lookIdle = 0; }
     else this.lookIdle += dt;

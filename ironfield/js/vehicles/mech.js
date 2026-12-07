@@ -228,6 +228,19 @@ export class Mech extends Vehicle {
   checklist() {
     return [['BATTERY — ON', this.batt], ['REACTOR START — online', !this.shutdown], ['COOLANT PUMP — ON', this.pump], ['GYRO — ON (legs unlock)', this.gyro], ['THROTTLE — set lever', Math.abs(this.throttle) > 0.05], ['MASTER ARM — ARMED', this.armed]];
   }
+  cockpit() {
+    return { style: 'mech', look: 'aim',
+      hero: [{ kind: 'throttle', item: 'Throttle', pos: [-0.42, -0.48, -0.46], a0: 0.55, a1: -0.55, len: 0.18, label: 'DRIVE' },
+        { kind: 'grip', pos: [0.43, -0.52, -0.46], get: () => ({ x: clamp(-this.torsoYaw * 0.7, -1, 1), y: clamp(this.armPitch * 1.6, -1, 1) }) }],
+      help: [['Screen edge', 'Turn the view (legs follow)'], ['Space', 'Jump jets'], ['W / S', 'Drive lever']],
+      dials: () => [
+        { label: 'GROUND SPEED', unit: 'KM/H', v: Math.abs(this.speed) * 3.6, min: 0, max: 80, ticks: 8 },
+        { label: 'REACTOR', unit: 'OUTPUT %', v: this.shutdown ? this.spool * 100 : 100, min: 0, max: 120, ticks: 6, green: [90, 110] },
+        { label: 'CORE HEAT', unit: '%', v: this.heat, min: 0, max: 120, ticks: 6, amber: [65, 82], red: [82, 120], hot: this.heat > 82 },
+        { label: 'JUMP JETS', unit: '%', v: this.jet, min: 0, max: 100, ticks: 5 },
+        { label: 'ARMOUR', unit: '%', v: this.hp / this.maxHp * 100, min: 0, max: 100, ticks: 5, red: [0, 30] },
+        { label: 'COOLANT', unit: 'CHARGES', v: this.coolant, min: 0, max: 3, ticks: 3, red: [0, 0.5] }] };
+  }
   panelSpec() {
     return [
       { title: 'Power', items: [
