@@ -17,8 +17,9 @@ import { Ship } from './vehicles/ship.js';
 import { Jet } from './vehicles/jet.js';
 import { Heli } from './vehicles/heli.js';
 import { Spaceship } from './vehicles/spaceship.js';
+import { Battleship } from './vehicles/battleship.js';
 
-const KINDS = { mech: Mech, ship: Ship, jet: Jet, heli: Heli, space: Spaceship };
+const KINDS = { mech: Mech, ship: Ship, jet: Jet, heli: Heli, space: Spaceship, battleship: Battleship };
 
 class Game {
   constructor() {
@@ -86,14 +87,21 @@ class Game {
     if (needSpace && !this.space) this.space = new SpaceWorld(this.renderer);
     const w = needSpace ? this.space : this.earth;
     if (this.player) this.player.dispose();
-    if (this.world !== w) this.setWorld(w); else { this.proj.clear(); this.fx.clear(); }
     this.kind = kind;
+    if (this.world !== w) this.setWorld(w); else { this.proj.clear(); this.fx.clear(); this.targets.attach(w.scene, w); }
     const v = new KINDS[kind](this); this.player = v; w.scene.add(v.root); v.spawn();
-    v.setFirstPerson(this.firstPerson ?? true);
+    v.setFirstPerson(v.defaultView === 'third' ? false : (this.firstPerson ?? true));
     this.panel.build(v); this.cockpit.build(v);
     this.camera.fov = v.fov; this.camera.updateProjectionMatrix();
     this.hud.msgs.length = 0; this.hud.message(v.name, 3);
     this.setState('play');
+  }
+  // move the current vehicle between Earth and orbit (the flying battleship)
+  transfer(toSpace) {
+    const v = this.player; const w = toSpace ? (this.space || (this.space = new SpaceWorld(this.renderer))) : this.earth;
+    if (this.world === w) return;
+    this.world.scene.remove(v.root); this.setWorld(w); w.scene.add(v.root);
+    this.fade = 1;
   }
   respawn() { if (this.kind) this.start(this.kind); }
   setState(s) {

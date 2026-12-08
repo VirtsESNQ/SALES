@@ -18,7 +18,17 @@ export class Panel {
     head.querySelector('.p-x').addEventListener('click', () => this.toggle());
     head.querySelector('.p-title').textContent = v.name;
     el.appendChild(head);
+    // big machines group their sections into tabs
+    const tabs = [...new Set(spec.map((x) => x.tab).filter(Boolean))]; this.secEls = [];
+    el.classList.toggle('p-tabbed', tabs.length > 0);
+    if (tabs.length) {
+      if (!tabs.includes(this.tab)) this.tab = tabs[0];
+      const bar = document.createElement('div'); bar.className = 'p-tabs'; this.tabBtns = [];
+      for (const t of tabs) { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', () => { this.g.audio.init(); this.g.audio.beep(1800, 0.02, 0.05, 'square'); this.showTab(t); }); bar.appendChild(b); this.tabBtns.push(b); }
+      head.insertBefore(bar, head.querySelector('.p-hint'));
+    }
     const body = document.createElement('div'); body.className = 'p-body'; el.appendChild(body);
+    body.addEventListener('wheel', (e) => { if (body.scrollWidth > body.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { body.scrollLeft += e.deltaY; e.preventDefault(); e.stopPropagation(); } }, { passive: false });
     if (v.checklist) {
       const cl = document.createElement('div'); cl.className = 'p-sec p-check';
       cl.innerHTML = '<h3>Procedure</h3><ol></ol>'; body.appendChild(cl); this.checkEl = cl.querySelector('ol');
@@ -28,8 +38,9 @@ export class Panel {
       const h = document.createElement('h3'); h.textContent = sec.title; s.appendChild(h);
       const row = document.createElement('div'); row.className = 'p-row'; s.appendChild(row);
       for (const it of sec.items) row.appendChild(this.make(it));
-      body.appendChild(s);
+      body.appendChild(s); if (sec.tab) { s.dataset.tab = sec.tab; this.secEls.push(s); }
     }
+    if (tabs.length) this.showTab(this.tab);
     this.update(true);
   }
   make(it) {
@@ -114,6 +125,10 @@ export class Panel {
       const list = this.v.checklist(); const html = list.map(([t, ok]) => `<li class="${ok ? 'ok' : ''}">${esc(t)}</li>`).join('');
       if (html !== this._ck) { this.checkEl.innerHTML = html; this._ck = html; }
     }
+  }
+  showTab(t) {
+    this.tab = t; for (const s of this.secEls) s.hidden = s.dataset.tab !== t;
+    for (const b of this.tabBtns || []) b.classList.toggle('on', b.textContent === t);
   }
   toggle() { this.open = !this.open; this.el.hidden = !this.open || !this.v; }
   height() { return this.el.hidden || this.el.classList.contains('fp') ? 0 : this.el.offsetHeight; }

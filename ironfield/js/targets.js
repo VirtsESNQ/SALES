@@ -26,12 +26,13 @@ export class Targets {
     for (const t of this.list) this.group.remove(t.obj);
     this.list.length = 0;
     if (world.isSpace) this.populateSpace(world); else this.populateEarth(world);
+    if (this.g.kind === 'battleship') this.populateArmada(world);
   }
   add(kind, obj, o) { const t = new Target(this.g, kind, obj, o); this.group.add(obj); this.list.push(t); return t; }
 
   // fire at the player with lead / ballistic compensation
   shoot(t, from, type, speed, dmg, spread, grav = 0) {
-    const g = this.g, P = g.player; if (!P || !P.alive) return;
+    const g = this.g, P = g.player; if (!P || !P.alive || P.peaceful) return; // the battleship's enemies never open fire
     const d = P.pos.distanceTo(from); const tof = d / speed;
     const aim = P.pos.clone().addScaledVector(P.vel, tof);
     const dir = aim.sub(from);
@@ -153,9 +154,68 @@ export class Targets {
     }
   }
 
+  // a big enemy fleet for the flying battleship to fight (they never shoot back)
+  populateArmada(w) {
+    const hullM = metal(0x4c5258, { metalness: 0.55, roughness: 0.5 }), dark = metal(0x25282c, { metalness: 0.6 }), red = metal(0x8a2c24, { metalness: 0.4 });
+    const lamp = (o, x, y, z) => { const m = new THREE.Mesh(new THREE.SphereGeometry(1.6, 8, 6), glow(0xff3020, 8)); m.position.set(x, y, z); o.add(m); };
+    if (!w.isSpace) {
+      // cruisers circling the island out at sea
+      for (let i = 0, n = 0; i < 40 && n < 6; i++) {
+        const a = rand(0, Math.PI * 2), r = rand(3000, 4200), x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (w.heightAt(x, z) > -6) continue; n++;
+        const o = new THREE.Group(); box(14, 8, 90, hullM, 0, 2, 0, o); box(10, 3, 30, hullM, 0, 6, 34, o).rotation.x = 0.03; box(10, 10, 22, hullM, 0, 11, -4, o); box(6, 8, 6, dark, 0, 20, -4, o);
+        for (const zz of [28, -32]) { const tt = new THREE.Group(); tt.position.set(0, 8, zz); o.add(tt); box(7, 3, 7, dark, 0, 1.5, 0, tt); for (const bx of [-1.2, 1.2]) cyl(0.35, 0.45, 9, dark, 8, tt, 'z').position.set(bx, 2, zz > 0 ? 5 : -5); }
+        lamp(o, 0, 25, -4); shadowAll(o); o.position.set(x, 0, z);
+        this.add('cruiser', o, { radius: 45, hp: 2500, hostile: true, name: 'Enemy cruiser', data: { a, r, sp: rand(8, 13) / r },
+          update(dt) { const d = this.data; d.a += dt * d.sp; const nx = Math.cos(d.a) * d.r, nz = Math.sin(d.a) * d.r; this.vel.set(nx - this.pos.x, 0, nz - this.pos.z).divideScalar(Math.max(dt, 1e-3)); this.pos.set(nx, w.waveHeight(nx, nz) - 1, nz); this.obj.rotation.y = Math.atan2(this.vel.x, this.vel.z); this.obj.rotation.z = Math.sin(w.time * 0.6 + d.a * 9) * 0.03; } });
+      }
+      // sky fortresses: slow heavy airships at high altitude
+      for (let i = 0; i < 4; i++) {
+        const o = new THREE.Group(); const body = new THREE.Mesh(new THREE.CapsuleGeometry(18, 70, 8, 16).rotateX(Math.PI / 2), hullM); o.add(body);
+        box(70, 3, 18, dark, 0, 0, -10, o); for (const s of [-1, 1]) { const p = cyl(7, 7, 12, dark, 14, o, 'z'); p.position.set(s * 36, 0, -16); const disc = new THREE.Mesh(new THREE.CircleGeometry(6, 16), glow(0xff7030, 4)); disc.position.set(s * 36, 0, -22.1); disc.rotation.y = Math.PI; o.add(disc); }
+        box(10, 12, 24, red, 0, 18, 0, o); lamp(o, 0, 26, 0); shadowAll(o);
+        const cx = rand(-2500, 2500), cz = rand(-2500, 2500), alt = rand(1500, 2600), r = rand(900, 1600);
+        o.position.set(cx + r, alt, cz);
+        this.add('fortress', o, { radius: 60, hp: 4000, hostile: true, air: true, name: 'Sky fortress', data: { cx, cz, alt, r, sp: rand(25, 40) },
+          update(dt) { const d = this.data; this.t += dt * d.sp / d.r; const nx = d.cx + Math.cos(this.t) * d.r, nz = d.cz + Math.sin(this.t) * d.r, ny = d.alt + Math.sin(this.t * 2) * 30;
+            this.vel.set(nx - this.pos.x, ny - this.pos.y, nz - this.pos.z).divideScalar(Math.max(dt, 1e-3)); this.pos.set(nx, ny, nz); this.obj.rotation.y = Math.atan2(this.vel.x, this.vel.z); } });
+      }
+      // escort drone swarm
+      for (let i = 0; i < 16; i++) {
+        const o = new THREE.Group(); const b = new THREE.Mesh(new THREE.ConeGeometry(2, 9, 6).rotateX(Math.PI / 2), red); o.add(b); box(14, 0.4, 3, dark, 0, 0, -1, o); shadowAll(o);
+        const cx = rand(-3000, 3000), cz = rand(-3000, 4000), alt = rand(300, 1600), r = rand(300, 900);
+        o.position.set(cx + r, alt, cz);
+        this.add('drone', o, { radius: 8, hp: 60, hostile: true, air: true, name: 'Strike drone', data: { cx, cz, alt, r, sp: rand(70, 110) },
+          update(dt) { const d = this.data; this.t += dt * d.sp / d.r; const nx = d.cx + Math.cos(this.t) * d.r, nz = d.cz + Math.sin(this.t) * d.r, ny = d.alt + Math.sin(this.t * 3) * 60;
+            this.vel.set(nx - this.pos.x, ny - this.pos.y, nz - this.pos.z).divideScalar(Math.max(dt, 1e-3)); this.pos.set(nx, ny, nz); this.obj.lookAt(nx + this.vel.x, ny + this.vel.y, nz + this.vel.z); } });
+      }
+    } else {
+      // dreadnoughts holding station around the space station
+      for (let i = 0; i < 4; i++) {
+        const o = new THREE.Group(); const b = new THREE.Mesh(new THREE.OctahedronGeometry(30, 0), red); b.scale.set(1.2, 0.6, 4); o.add(b);
+        box(110, 6, 30, dark, 0, 0, -30, o); box(16, 22, 40, hullM, 0, 18, -20, o); for (const s of [-1, 1]) { box(20, 20, 50, hullM, s * 55, 0, -40, o); const g = new THREE.Mesh(new THREE.CircleGeometry(8, 16), glow(0xff5030, 6)); g.position.set(s * 55, 0, -65.1); g.rotation.y = Math.PI; o.add(g); }
+        lamp(o, 0, 30, -20); shadowAll(o);
+        const a = i / 4 * Math.PI * 2 + 0.4, r = rand(1600, 2600), center = new THREE.Vector3(0, rand(-300, 300), -900);
+        o.position.set(Math.cos(a) * r, center.y, -900 + Math.sin(a) * r);
+        this.add('dread', o, { radius: 90, hp: 6000, hostile: true, air: true, name: 'Dreadnought', data: { a, r, center, sp: rand(15, 25) / r },
+          update(dt) { const d = this.data; d.a += dt * d.sp; const nx = d.center.x + Math.cos(d.a) * d.r, nz = d.center.z + Math.sin(d.a) * d.r; this.vel.set(nx - this.pos.x, 0, nz - this.pos.z).divideScalar(Math.max(dt, 1e-3)); this.pos.set(nx, d.center.y, nz); this.obj.lookAt(nx + this.vel.x, d.center.y, nz + this.vel.z); } });
+      }
+      // a swarm of extra raiders
+      for (let i = 0; i < 12; i++) {
+        const o = new THREE.Group(); const b = new THREE.Mesh(new THREE.OctahedronGeometry(4, 0), red); b.scale.set(1, 0.5, 2.2); o.add(b); for (const s of [-1, 1]) box(0.5, 9, 6, dark, s * 5, 0, -1, o); o.add(new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), glow(0xff4030, 8)).translateZ(-8)); shadowAll(o);
+        const axis = new THREE.Vector3(rand(-0.5, 0.5), 1, rand(-0.5, 0.5)).normalize(), center = new THREE.Vector3(rand(-1500, 1500), rand(-400, 400), rand(-2500, 1500)), r = rand(400, 1000), base = new THREE.Vector3(1, 0, 0).cross(axis).normalize();
+        o.position.copy(center).addScaledVector(base, r);
+        this.add('fighter', o, { radius: 9, hp: 80, hostile: true, air: true, name: 'Raider', data: { axis, center, r, base, sp: rand(100, 160) },
+          update(dt) { const d = this.data; this.t += dt * d.sp / d.r; const p = d.base.clone().applyAxisAngle(d.axis, this.t).multiplyScalar(d.r).add(d.center); this.vel.copy(p).sub(this.pos).divideScalar(Math.max(dt, 1e-3)); this.pos.copy(p); this.obj.lookAt(p.clone().add(this.vel)); } });
+      }
+    }
+  }
+
   update(dt) {
     for (const t of this.list) {
-      if (!t.alive) { t.respawn -= dt; if (t.respawn <= 0) { t.alive = true; t.hp = t.maxHp; t.obj.visible = true; } continue; }
+      if (!t.alive) { t.respawn -= dt; if (t.respawn <= 0) { t.alive = true; t.hp = t.maxHp; t.obj.visible = true; t.held = false; t.stun = 0; } continue; }
+      if (t.held) continue; // locked in a tractor beam
+      if (t.stun > 0) { t.stun -= dt; if (t.air && !this.g.world.isSpace) { t.pos.y = Math.max(t.pos.y - 15 * dt, 60); } if (Math.random() < dt * 4) this.g.fx.sparks(t.pos, 4, 0x88ccff); continue; } // EMP
       t.update(dt);
     }
   }

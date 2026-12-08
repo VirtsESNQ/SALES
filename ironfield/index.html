@@ -66,6 +66,9 @@ body[data-state=play] #panel.fp{display:none}
 body:not([data-state=play]) #cktip{display:none}
 .p-head{display:flex;align-items:center;gap:14px;padding:5px 12px;border-bottom:1px solid #3a4038;background:rgba(0,0,0,.25)}
 .p-title{font:700 13px "Chakra Petch",sans-serif;color:var(--ink)}.p-hint{color:#9a9a8e;flex:1}.p-hint b{color:var(--ink)}
+.p-tabs{display:flex;gap:2px}.p-tabs button{appearance:none;background:#1a1d1a;border:1px solid #454b43;color:#a9a99d;font:600 11px "Chakra Petch",sans-serif;padding:4px 10px;cursor:pointer;letter-spacing:.04em}.p-tabs button:hover{color:#fff}.p-tabs button.on{background:#3a4036;color:#ffcf6a;border-color:#8a7a40;box-shadow:inset 0 -2px 0 #ffcf6a}
+.p-sec[hidden]{display:none}
+#panel.p-tabbed .p-row{flex-wrap:wrap;max-width:600px;row-gap:8px}#panel.p-tabbed .p-check ol{max-width:200px;font-size:11px}
 .p-x{appearance:none;background:none;border:1px solid #555b52;color:#cfcfc4;font:600 11px "Chakra Petch",sans-serif;padding:3px 10px;cursor:pointer}
 .p-body{display:flex;gap:0;overflow-x:auto;max-width:100vw}
 .p-sec{padding:6px 12px 10px;border-right:1px solid #3a4038;flex:none}.p-sec:last-child{border-right:0}
@@ -156,6 +159,11 @@ body:not([data-state=play]) #cktip{display:none}
       <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><path d="M30 56l100-12 60 12-60 12z"/><path d="M96 48l40-34h10l-14 36z"/><path d="M96 64l40 34h10l-14-36z"/></g><path d="M118 52q16 0 24 4-8 4-24 4z" fill="#7fd0e8"/><path d="M30 52l-22 4 22 4z" fill="#7fd0e8" opacity=".8"/><circle cx="182" cy="22" r="2" fill="#ecebe4"/><circle cx="40" cy="20" r="1.5" fill="#ecebe4"/><circle cx="200" cy="90" r="1.5" fill="#ecebe4"/><circle cx="70" cy="96" r="1" fill="#ecebe4"/></svg>
       <div class="b"><span class="cls">Space superiority fighter</span><h2>SF-2 Lance</h2><p>Six-degree-of-freedom Newtonian flight, flight assist, power distributor, shields and docking.</p>
       <dl><dt>Mass</dt><dd>22 t</dd><dt>Main drive</dt><dd>2.2 g</dd><dt>Weapons</dt><dd>Twin lasers, 8 missiles</dd></dl></div>
+    </button>
+    <button class="card" data-kind="battleship">
+      <svg viewBox="0 0 220 112" aria-hidden="true"><g fill="#c9c7b9"><path d="M6 56l26-8h150l30 8-30 10H32z"/><path d="M40 66h130l-12 10H52z" fill="#8d949a"/><rect x="92" y="30" width="30" height="18"/><rect x="98" y="20" width="18" height="10"/><rect x="106" y="6" width="2" height="14"/><rect x="132" y="42" width="14" height="6"/><rect x="146" y="44" width="22" height="2"/><rect x="62" y="42" width="14" height="6"/><rect x="40" y="44" width="22" height="2"/><rect x="152" y="38" width="10" height="5"/><rect x="162" y="39" width="16" height="2"/></g><g fill="#7fd0e8"><ellipse cx="70" cy="80" rx="12" ry="2.5"/><ellipse cx="150" cy="80" rx="12" ry="2.5"/><path d="M6 52l-6 4 6 4z"/></g><rect x="96" y="36" width="22" height="3" fill="#ffcf6a"/><g fill="#7fd0e8" opacity=".35"><path d="M58 82l-8 30h40l-8-30z"/><path d="M138 82l-8 30h40l-8-30z"/></g></svg>
+      <div class="b"><span class="cls">Flying battleship · Earth &amp; orbit</span><h2>AV-1 Leviathan</h2><p>420 m anti-gravity dreadnought. Hovers, flies, burns to orbit and fights in space. Tabbed bridge consoles, reactor and power management.</p>
+      <dl><dt>Guns</dt><dd>36 main · 96 secondary · 80 CIWS · 48 broadside</dd><dt>Missiles</dt><dd>128 VLS cells</dd><dt>Special</dt><dd>Mass driver, lasers, EMP, tractor beam</dd></dl></div>
     </button>
   </div>
   <div class="strip">

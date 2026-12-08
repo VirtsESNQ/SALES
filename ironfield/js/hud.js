@@ -81,8 +81,9 @@ export class HUD {
     if (clip) { c.save(); c.beginPath(); clip.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.closePath(); c.clip(); }
     P.drawHUD(this, this.W, this.H - ph); this.capture = false;
     if (clip) c.restore();
-    if (ck && P.checklist && P.alive) { const nx = P.checklist().find((x) => !x[1]); if (nx) { this.font(14, 600); c.fillStyle = 'rgba(8,12,10,0.55)'; const t = 'NEXT STEP: ' + nx[0]; const tw = c.measureText(t).width; c.fillRect(this.W / 2 - tw / 2 - 12, 54, tw + 24, 26); this.text(t, this.W / 2, 72, 'center', '#ffd24a'); } }
+    if ((ck || P.showNextStep) && P.checklist && P.alive) { const nx = P.checklist().find((x) => !x[1]); if (nx) { this.font(14, 600); c.fillStyle = 'rgba(8,12,10,0.55)'; const t = 'NEXT STEP: ' + nx[0]; const tw = c.measureText(t).width; c.fillRect(this.W / 2 - tw / 2 - 12, 54, tw + 24, 26); this.text(t, this.W / 2, 72, 'center', '#ffd24a'); } }
     const col = P.hudColor || '#9dffb0';
+    if (g.fade > 0) { g.fade -= dt * 0.7; c.fillStyle = `rgba(255,255,255,${Math.max(0, g.fade)})`; c.fillRect(0, 0, this.W, this.H); }
     // hit marker
     if (this.hit > 0) { this.hit -= dt; c.strokeStyle = this.hitKind === 2 ? '#ff4b3a' : '#ffffff'; c.lineWidth = 2; const x = this.W / 2, y = this.H / 2; c.beginPath(); for (const [a, b] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) { c.moveTo(x + a * 8, y + b * 8); c.lineTo(x + a * 16, y + b * 16); } c.stroke(); }
     // damage vignette
